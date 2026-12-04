@@ -14,6 +14,13 @@ import {
   LogOut,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from './lib/firebase';
+import {
+  fetchBankSummary,
+  fetchDaySession,
+  fetchSessionBlueprints,
+  gradeDayQuiz,
+  reviewHistoricalDayQuiz,
+} from './lib/apiClient';
 import { computeUserProgress } from './lib/scoring';
 import {
   buildStoredAttemptRecord,
@@ -68,18 +75,15 @@ export default function App() {
   });
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  // 1. Load bank summary & 50-day syllabus blueprints from Express server
+  // 1. Load bank summary & 50-day syllabus blueprints from Express server (with static fallback)
   useEffect(() => {
     let active = true;
-    Promise.all([
-      fetch('/api/bank/summary').then((r) => (r.ok ? r.json() : null)),
-      fetch('/api/sessions').then((r) => (r.ok ? r.json() : null)),
-    ])
+    Promise.all([fetchBankSummary(), fetchSessionBlueprints()])
       .then(([summaryData, sessionsData]) => {
         if (!active) return;
-        if (summaryData) setBankSummary(summaryData as BankSummaryResponse);
-        if (sessionsData && Array.isArray(sessionsData.sessions)) {
-          setBlueprints(sessionsData.sessions as DayCurriculumBlueprint[]);
+        if (summaryData) setBankSummary(summaryData);
+        if (sessionsData.length > 0) {
+          setBlueprints(sessionsData);
         }
       })
       .catch(() => {
@@ -158,14 +162,7 @@ export default function App() {
     setSessionLoading(true);
     setSessionError(null);
 
-    fetch(`/api/sessions/${activeDay}`, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.error || `Unable to load Day ${activeDay}.`);
-        }
-        return res.json();
-      })
+    fetchDaySession(activeDay, controller.signal)
       .then((data) => {
         if (data.pendingAudit) {
           setSessionQuestions([]);
@@ -243,24 +240,8 @@ export default function App() {
       day: number,
       answers: Record<string, OptionKey | null>
     ): Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }> => {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (user) {
-        const idToken = await user.getIdToken();
-        headers.Authorization = `Bearer ${idToken}`;
-      }
-
-      const response = await fetch('/api/quiz/grade', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ day, answers }),
-      });
-
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload.result) {
-        throw new Error(payload.error || 'Server grading failed.');
-      }
-
-      const graded = payload.result as GradedQuizResult;
+      const idToken = user ? await user.getIdToken() : undefined;
+      const graded = await gradeDayQuiz(day, answers, idToken);
       const priorForDay = attempts.filter((a) => a.day === day).length;
       const attemptNumber = priorForDay + 1;
       const ownerUid = user?.uid ?? 'local-learner';
@@ -286,23 +267,8 @@ export default function App() {
 
   const handleReviewHistoricalAttempt = useCallback(
     async (attempt: StoredQuizAttempt): Promise<GradedQuizResult> => {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (user) {
-        const idToken = await user.getIdToken();
-        headers.Authorization = `Bearer ${idToken}`;
-      }
-
-      const response = await fetch('/api/quiz/review', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ day: attempt.day, answers: attempt.answers }),
-      });
-
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload.result) {
-        throw new Error(payload.error || 'Unable to load explanations for this attempt.');
-      }
-      return payload.result as GradedQuizResult;
+      const idToken = user ? await user.getIdToken() : undefined;
+      return reviewHistoricalDayQuiz(attempt.day, attempt.answers, idToken);
     },
     [user]
   );

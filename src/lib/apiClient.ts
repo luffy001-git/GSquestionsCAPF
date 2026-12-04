@@ -1,0 +1,244 @@
+import {
+  auditQuestionBank,
+  gradeSession,
+  stripQuestionForClient,
+} from './scoring';
+import type {
+  BankSummaryResponse,
+  DayCurriculumBlueprint,
+  DifficultyLevel,
+  GradedQuizResult,
+  OptionKey,
+  PublicQuestion,
+  QuestionAuditRecord,
+  ScienceSubject,
+  SourceClassification,
+  VerificationStatus,
+} from '../types/quiz';
+
+export interface AuditLogRow {
+  id: string;
+  day: number;
+  order: number;
+  subject: ScienceSubject;
+  topic: string;
+  difficulty: DifficultyLevel;
+  sourceClassification: SourceClassification;
+  sourceYear: number | null;
+  sourceReference: string;
+  verificationStatus: VerificationStatus;
+  stemPreview: string;
+  audit: QuestionAuditRecord;
+}
+
+export interface SessionDetailResponse {
+  blueprint: DayCurriculumBlueprint;
+  pendingAudit: boolean;
+  questions: PublicQuestion[];
+}
+
+const IS_STATIC_BUILD = import.meta.env.VITE_STATIC_MODE === 'true';
+
+async function fetchJsonIfAvailable<T>(
+  url: string,
+  init?: RequestInit
+): Promise<{ ok: true; data: T } | { ok: false; status: number; error?: string; staticFallback: boolean }> {
+  if (IS_STATIC_BUILD) {
+    return { ok: false, status: 0, staticFallback: true };
+  }
+
+  try {
+    const res = await fetch(url, init);
+    const contentType = res.headers.get('content-type') || '';
+    if (res.ok && contentType.includes('application/json')) {
+      const data = (await res.json()) as T;
+      return { ok: true, data };
+    }
+    if (res.status === 404 && !contentType.includes('application/json')) {
+      // Static host (e.g. GitHub Pages) returned HTML 404 for /api/*
+      return { ok: false, status: 404, staticFallback: true };
+    }
+    const body = contentType.includes('application/json')
+      ? ((await res.json().catch(() => ({}))) as { error?: string })
+      : {};
+    return {
+      ok: false,
+      status: res.status,
+      error: body.error,
+      staticFallback: false,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    return { ok: false, status: 0, staticFallback: true };
+  }
+}
+
+export async function fetchBankSummary(): Promise<BankSummaryResponse | null> {
+  const remote = await fetchJsonIfAvailable<BankSummaryResponse>('/api/bank/summary');
+  if (remote.ok) return remote.data;
+  if (!remote.staticFallback) return null;
+
+  const bank = await import('../data/questions');
+  return bank.getBankSummary();
+}
+
+export async function fetchSessionBlueprints(): Promise<DayCurriculumBlueprint[]> {
+  const remote = await fetchJsonIfAvailable<{ sessions: DayCurriculumBlueprint[] }>('/api/sessions');
+  if (remote.ok) return Array.isArray(remote.data.sessions) ? remote.data.sessions : [];
+  if (!remote.staticFallback) return [];
+
+  const bank = await import('../data/questions');
+  return bank.getFiftyDayBlueprints();
+}
+
+export async function fetchDaySession(
+  day: number,
+  signal?: AbortSignal
+): Promise<SessionDetailResponse> {
+  const remote = await fetchJsonIfAvailable<SessionDetailResponse>(`/api/sessions/${day}`, {
+    signal,
+  });
+  if (remote.ok) return remote.data;
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || `Unable to load Day ${day}.`);
+  }
+
+  const bank = await import('../data/questions');
+  const blueprints = bank.getFiftyDayBlueprints();
+  const blueprint = blueprints.find((b) => b.day === day);
+  if (!blueprint) {
+    throw new Error(`Day ${day} was not found.`);
+  }
+  const questions = bank.getQuestionsForDay(day);
+  if (questions.length === 0) {
+    return { blueprint, pendingAudit: true, questions: [] };
+  }
+  return {
+    blueprint,
+    pendingAudit: false,
+    questions: questions.map(stripQuestionForClient),
+  };
+}
+
+export async function gradeDayQuiz(
+  day: number,
+  answers: Record<string, OptionKey | null>,
+  authToken?: string
+): Promise<GradedQuizResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+  const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>('/api/quiz/grade', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ day, answers }),
+  });
+  if (remote.ok) {
+    if (!remote.data.result) throw new Error('Server grading returned an empty result.');
+    return remote.data.result;
+  }
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Server grading failed.');
+  }
+
+  const bank = await import('../data/questions');
+  const questions = bank.getQuestionsForDay(day);
+  if (questions.length === 0) {
+    throw new Error(`Day ${day} is pending audit and cannot be graded yet.`);
+  }
+  return gradeSession(questions, answers);
+}
+
+export async function reviewHistoricalDayQuiz(
+  day: number,
+  answers: Record<string, OptionKey | null>,
+  authToken?: string
+): Promise<GradedQuizResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+  const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>('/api/quiz/review', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ day, answers }),
+  });
+  if (remote.ok) {
+    if (!remote.data.result) throw new Error('Unable to load explanations for this attempt.');
+    return remote.data.result;
+  }
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load explanations for this attempt.');
+  }
+
+  const bank = await import('../data/questions');
+  const questions = bank.getQuestionsForDay(day);
+  if (questions.length === 0) {
+    throw new Error(`No verified questions exist for Day ${day}.`);
+  }
+  return gradeSession(questions, answers);
+}
+
+export async function fetchAuditLogRecords(
+  filters: { subject: string; source: string; day: string; search: string },
+  signal?: AbortSignal
+): Promise<AuditLogRow[]> {
+  const params = new URLSearchParams();
+  if (filters.subject) params.set('subject', filters.subject);
+  if (filters.source) params.set('source', filters.source);
+  if (filters.day) params.set('day', filters.day);
+  if (filters.search.trim()) params.set('q', filters.search.trim());
+
+  const remote = await fetchJsonIfAvailable<{ records: AuditLogRow[] }>(
+    `/api/audit/log?${params.toString()}`,
+    { signal }
+  );
+  if (remote.ok) return Array.isArray(remote.data.records) ? remote.data.records : [];
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load question audit registry.');
+  }
+
+  const bank = await import('../data/questions');
+  auditQuestionBank(bank.ALL_VERIFIED_QUESTIONS);
+
+  let records: AuditLogRow[] = bank.ALL_VERIFIED_QUESTIONS.map((q): AuditLogRow => ({
+    id: q.id,
+    day: q.day,
+    order: q.order,
+    subject: q.subject,
+    topic: q.topic,
+    difficulty: q.difficulty,
+    sourceClassification: q.sourceClassification,
+    sourceYear: q.sourceYear,
+    sourceReference: q.sourceReference,
+    verificationStatus: q.verificationStatus,
+    stemPreview: q.stem.length > 135 ? `${q.stem.slice(0, 132)}...` : q.stem,
+    audit: q.audit,
+  }));
+
+  if (filters.subject) {
+    records = records.filter((r) => r.subject === filters.subject);
+  }
+  if (filters.source) {
+    records = records.filter((r) => r.sourceClassification === filters.source);
+  }
+  if (filters.day) {
+    const dayNum = Number(filters.day);
+    if (Number.isInteger(dayNum)) {
+      records = records.filter((r) => r.day === dayNum);
+    }
+  }
+  if (filters.search.trim()) {
+    const needle = filters.search.trim().toLowerCase();
+    records = records.filter(
+      (r) =>
+        r.id.toLowerCase().includes(needle) ||
+        r.topic.toLowerCase().includes(needle) ||
+        r.sourceReference.toLowerCase().includes(needle) ||
+        r.stemPreview.toLowerCase().includes(needle)
+    );
+  }
+
+  return records;
+}

@@ -1,29 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Search, ShieldCheck } from 'lucide-react';
+import { fetchAuditLogRecords, type AuditLogRow } from '../lib/apiClient';
 import {
   ALLOWED_SUBJECTS,
   type BankSummaryResponse,
-  type DifficultyLevel,
-  type QuestionAuditRecord,
-  type ScienceSubject,
   type SourceClassification,
-  type VerificationStatus,
 } from '../types/quiz';
-
-interface AuditRow {
-  id: string;
-  day: number;
-  order: number;
-  subject: ScienceSubject;
-  topic: string;
-  difficulty: DifficultyLevel;
-  sourceClassification: SourceClassification;
-  sourceYear: number | null;
-  sourceReference: string;
-  verificationStatus: VerificationStatus;
-  stemPreview: string;
-  audit: QuestionAuditRecord;
-}
 
 interface AuditLogViewProps {
   bankSummary: BankSummaryResponse | null;
@@ -38,7 +20,7 @@ const SOURCE_OPTIONS: SourceClassification[] = [
 ];
 
 export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenDay }) => {
-  const [records, setRecords] = useState<AuditRow[]>([]);
+  const [records, setRecords] = useState<AuditLogRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,22 +31,15 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenD
 
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams();
-    if (subject) params.set('subject', subject);
-    if (source) params.set('source', source);
-    if (dayFilter) params.set('day', dayFilter);
-    if (search.trim()) params.set('q', search.trim());
-
     setLoading(true);
     setError(null);
 
-    fetch(`/api/audit/log?${params.toString()}`, { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Unable to load question audit registry.');
-        return res.json();
-      })
-      .then((data) => {
-        setRecords(Array.isArray(data.records) ? data.records : []);
+    fetchAuditLogRecords(
+      { subject, source, day: dayFilter, search },
+      controller.signal
+    )
+      .then((rows) => {
+        setRecords(rows);
       })
       .catch((err) => {
         if (err.name !== 'AbortError') {
