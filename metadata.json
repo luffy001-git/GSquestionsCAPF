@@ -1,0 +1,6 @@
+{
+  "name": "CAPF General Science — 50-Day PYQ Challenge",
+  "description": "A focused 50-day UPSC CAPF Assistant Commandant General Science preparation platform featuring audited PYQs, official Paper-I server-side scoring, a 50-day calendar, real-time analytics, and a transparent verification audit log.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

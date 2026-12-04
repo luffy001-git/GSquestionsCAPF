@@ -1,0 +1,737 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Grid,
+  History,
+  Play,
+  RotateCcw,
+  Send,
+  X,
+} from 'lucide-react';
+import type {
+  DailySessionDraft,
+  DayCurriculumBlueprint,
+  GradedQuizResult,
+  OptionKey,
+  PublicQuestion,
+  StoredQuizAttempt,
+} from '../types/quiz';
+import { QuizReviewView } from './QuizReviewView';
+
+interface QuizSessionViewProps {
+  day: number;
+  blueprint: DayCurriculumBlueprint | null;
+  questions: PublicQuestion[];
+  loading: boolean;
+  error: string | null;
+  draft: DailySessionDraft | null;
+  dayAttempts: StoredQuizAttempt[];
+  onSaveDraft: (day: number, answers: Record<string, OptionKey | null>, currentIndex: number) => void;
+  onSubmitQuiz: (
+    day: number,
+    answers: Record<string, OptionKey | null>
+  ) => Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }>;
+  onReviewHistoricalAttempt: (attempt: StoredQuizAttempt) => Promise<GradedQuizResult>;
+  onBackToCalendar: () => void;
+  onOpenProgress: () => void;
+}
+
+const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
+
+export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
+  day,
+  blueprint,
+  questions,
+  loading,
+  error,
+  draft,
+  dayAttempts,
+  onSaveDraft,
+  onSubmitQuiz,
+  onReviewHistoricalAttempt,
+  onBackToCalendar,
+  onOpenProgress,
+}) => {
+  // Modes: 'overview' (when day already has historical attempts and no active retake), 'active', 'review'
+  const [mode, setMode] = useState<'overview' | 'active' | 'review'>('active');
+  const [answers, setAnswers] = useState<Record<string, OptionKey | null>>({});
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [showMobilePalette, setShowMobilePalette] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [activeReview, setActiveReview] = useState<{
+    result: GradedQuizResult;
+    attempt?: StoredQuizAttempt;
+  } | null>(null);
+  const [loadingReviewId, setLoadingReviewId] = useState<string | null>(null);
+
+  // Sync mode and draft when day changes
+  useEffect(() => {
+    setSubmitError(null);
+    setShowConfirmModal(false);
+    setShowMobilePalette(false);
+    setActiveReview(null);
+
+    const hasDraft = draft && Object.keys(draft.answers).length > 0;
+    if (hasDraft) {
+      setAnswers(draft.answers);
+      setCurrentIndex(Math.max(0, Math.min(19, draft.currentIndex)));
+      setMode('active');
+    } else if (dayAttempts.length > 0) {
+      setAnswers({});
+      setCurrentIndex(0);
+      setMode('overview');
+    } else {
+      setAnswers({});
+      setCurrentIndex(0);
+      setMode('active');
+    }
+    // Intentionally triggered when switching day or initial data arrives
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day]);
+
+  // If draft finishes loading asynchronously from Firestore for this day while in active mode
+  useEffect(() => {
+    if (draft && mode === 'active' && Object.keys(answers).length === 0) {
+      if (Object.keys(draft.answers).length > 0) {
+        setAnswers(draft.answers);
+        setCurrentIndex(Math.max(0, Math.min(19, draft.currentIndex)));
+      }
+    }
+  }, [draft, mode, answers]);
+
+  const attemptedCount = useMemo(
+    () =>
+      questions.reduce((acc, q) => {
+        const val = answers[q.id];
+        return val ? acc + 1 : acc;
+      }, 0),
+    [answers, questions]
+  );
+
+  const unansweredCount = Math.max(0, questions.length - attemptedCount);
+  const currentQuestion = questions[currentIndex] ?? null;
+
+  const handleSelectOption = (questionId: string, option: OptionKey) => {
+    const next = { ...answers, [questionId]: option };
+    setAnswers(next);
+    onSaveDraft(day, next, currentIndex);
+  };
+
+  const handleClearOption = (questionId: string) => {
+    const next = { ...answers };
+    delete next[questionId];
+    setAnswers(next);
+    onSaveDraft(day, next, currentIndex);
+  };
+
+  const handleNavigate = (nextIdx: number) => {
+    const bounded = Math.max(0, Math.min(questions.length - 1, nextIdx));
+    setCurrentIndex(bounded);
+    if (Object.keys(answers).length > 0) {
+      onSaveDraft(day, answers, bounded);
+    }
+    setShowMobilePalette(false);
+  };
+
+  const handleConfirmSubmit = async () => {
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const { graded, attempt } = await onSubmitQuiz(day, answers);
+      setShowConfirmModal(false);
+      setActiveReview({ result: graded, attempt });
+      setMode('review');
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Unable to grade quiz right now. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleOpenHistoricalAttempt = async (attempt: StoredQuizAttempt) => {
+    setLoadingReviewId(attempt.id);
+    setSubmitError(null);
+    try {
+      const result = await onReviewHistoricalAttempt(attempt);
+      setActiveReview({ result, attempt });
+      setMode('review');
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Unable to load explanations for this attempt.'
+      );
+    } finally {
+      setLoadingReviewId(null);
+    }
+  };
+
+  const handleStartRetake = () => {
+    setAnswers({});
+    setCurrentIndex(0);
+    setActiveReview(null);
+    setSubmitError(null);
+    setMode('active');
+  };
+
+  if (loading) {
+    return (
+      <div className="py-16 text-center space-y-3">
+        <p className="font-display text-xl text-[#23211E]">
+          Loading Day {String(day).padStart(2, '0')} verified questions…
+        </p>
+        <p className="text-sm text-[#5E5952]">
+          Fetching 20 audited General Science questions from the server.
+        </p>
+      </div>
+    );
+  }
+
+  if (error || !blueprint || questions.length === 0) {
+    return (
+      <div className="max-w-xl mx-auto my-10 rounded-2xl bg-white border border-[#E6E2DA] p-8 space-y-4">
+        <h1 className="font-display text-2xl font-semibold text-[#23211E]">
+          Day {String(day).padStart(2, '0')} Unavailable
+        </h1>
+        <p className="text-sm text-[#5E5952] leading-relaxed">
+          {error ||
+            'This day is currently pending independent source verification and cannot be started yet.'}
+        </p>
+        <button
+          type="button"
+          onClick={onBackToCalendar}
+          className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] cursor-pointer"
+        >
+          Return to 50-Day Calendar
+        </button>
+      </div>
+    );
+  }
+
+  // Review Mode
+  if (mode === 'review' && activeReview) {
+    return (
+      <QuizReviewView
+        result={activeReview.result}
+        dayTitle={blueprint.title}
+        attemptMeta={
+          activeReview.attempt
+            ? {
+                attemptNumber: activeReview.attempt.attemptNumber,
+                submittedAt: activeReview.attempt.submittedAt,
+              }
+            : undefined
+        }
+        allDayAttempts={dayAttempts}
+        activeAttemptId={activeReview.attempt?.id}
+        onSelectAttempt={handleOpenHistoricalAttempt}
+        onRetake={handleStartRetake}
+        onBackToCalendar={onBackToCalendar}
+        onOpenProgress={onOpenProgress}
+      />
+    );
+  }
+
+  // Completed Day Overview Mode (revisit historical attempts without overwriting!)
+  if (mode === 'overview' && dayAttempts.length > 0) {
+    const bestScore = Math.max(...dayAttempts.map((a) => a.score));
+    return (
+      <div className="max-w-3xl mx-auto space-y-6 pb-16 pt-2">
+        <button
+          type="button"
+          onClick={onBackToCalendar}
+          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-2 cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+          <span>Back to 50-Day Calendar</span>
+        </button>
+
+        <section className="rounded-2xl bg-white border border-[#E6E2DA] p-6 sm:p-8 space-y-6">
+          <div className="space-y-2 pb-5 border-b border-[#E6E2DA]">
+            <p className="text-xs text-[#254D34] font-medium inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              <span>
+                Day {String(day).padStart(2, '0')} Completed · {dayAttempts.length}{' '}
+                {dayAttempts.length === 1 ? 'Attempt' : 'Attempts'} Recorded · Best Score{' '}
+                {bestScore.toFixed(2)}/40
+              </span>
+            </p>
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
+              {blueprint.title}
+            </h1>
+            <p className="text-sm text-[#5E5952]">
+              Revisit any completed attempt below to inspect detailed explanations, or start a fresh
+              retake. Original scores are preserved permanently.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={handleStartRetake}
+              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" aria-hidden="true" />
+              <span>Start New Retake (Attempt #{dayAttempts.length + 1})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenHistoricalAttempt(dayAttempts[dayAttempts.length - 1])}
+              disabled={loadingReviewId !== null}
+              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#EBF2EC] text-[#254D34] text-sm font-medium hover:bg-[#DCE8DF] inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              <Play className="w-4 h-4" aria-hidden="true" />
+              <span>Review Latest Attempt</span>
+            </button>
+          </div>
+
+          {submitError && (
+            <p className="text-sm text-[#864427] bg-[#F9EFE8] border border-[#E7CFC0] rounded-xl px-4 py-3">
+              {submitError}
+            </p>
+          )}
+
+          <div className="space-y-3 pt-2">
+            <h2 className="text-xs font-semibold text-[#5E5952] inline-flex items-center gap-1.5">
+              <History className="w-4 h-4" aria-hidden="true" />
+              <span>Attempt History for Day {day}</span>
+            </h2>
+
+            <div className="divide-y divide-[#E6E2DA] border border-[#E6E2DA] rounded-xl overflow-hidden">
+              {[...dayAttempts].reverse().map((att) => (
+                <div
+                  key={att.id}
+                  className="p-4 bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-[#23211E] font-mono tabular-nums">
+                      Attempt #{att.attemptNumber} · Score {att.score.toFixed(2)} / {att.maxScore}
+                    </p>
+                    <p className="text-xs text-[#5E5952] font-mono tabular-nums">
+                      {att.correctCount} correct · {att.incorrectCount} incorrect ·{' '}
+                      {att.unansweredCount} skipped · {att.accuracyPct}% accuracy ·{' '}
+                      {new Date(att.submittedAt).toLocaleString()}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenHistoricalAttempt(att)}
+                    disabled={loadingReviewId === att.id}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap self-start sm:self-center"
+                  >
+                    {loadingReviewId === att.id ? 'Loading…' : 'Review Solutions'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  // Active Distraction-Free Quiz Mode
+  return (
+    <div className="pb-24 md:pb-12 pt-1">
+      {/* Compact Session Header Bar (single row on mobile & desktop) */}
+      <div className="flex items-center justify-between gap-2.5 sm:gap-3 pb-3.5 sm:pb-4 mb-5 sm:mb-6 border-b border-[#E6E2DA]">
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={onBackToCalendar}
+            aria-label="Back to 50-Day Calendar"
+            className="min-h-[40px] min-w-[40px] rounded-xl bg-white border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-[11px] sm:text-xs text-[#5E5952] tabular-nums truncate">
+              Day {String(day).padStart(2, '0')} · Question {currentIndex + 1}/{questions.length} ·{' '}
+              {attemptedCount} Attempted
+            </p>
+            <h1 className="font-display text-sm sm:text-lg font-semibold text-[#23211E] truncate">
+              {blueprint.title}
+            </h1>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowConfirmModal(true)}
+          aria-label="Submit Test"
+          className="min-h-[40px] sm:min-h-[42px] px-3 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0"
+        >
+          <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+          <span className="sm:hidden">Submit</span>
+          <span className="hidden sm:inline">Submit Test</span>
+        </button>
+      </div>
+
+      {/* Linear Session Progress Bar */}
+      <div className="w-full h-1.5 bg-[#EBE8E1] rounded-full overflow-hidden mb-6" aria-hidden="true">
+        <div
+          className="h-full bg-[#254D34] transition-all duration-200"
+          style={{ width: `${((currentIndex + 1) / questions.length) * 100}%` }}
+        />
+      </div>
+
+      {/* Main 2-Column Workspace on Desktop, Single Column on Mobile */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Question Card (Left / Primary Column) */}
+        <div className="lg:col-span-8 space-y-5">
+          {currentQuestion && (
+            <article className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-8 space-y-6">
+              {/* Quiet unboxed metadata line */}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E5952]">
+                <div>
+                  <span className="font-medium text-[#23211E]">{currentQuestion.subject}</span>{' '}
+                  <span aria-hidden="true">·</span> {currentQuestion.topic}{' '}
+                  <span aria-hidden="true">·</span> {currentQuestion.difficulty}
+                </div>
+                <div className="font-mono text-[11px] tabular-nums">
+                  {currentQuestion.sourceClassification}
+                  {currentQuestion.sourceYear ? ` (${currentQuestion.sourceYear})` : ''}
+                </div>
+              </div>
+
+              {/* Question Stem */}
+              <h2 className="font-sans text-base sm:text-lg font-medium text-[#23211E] leading-relaxed">
+                <span className="font-mono text-[#5E5952] mr-2 tabular-nums">
+                  {currentQuestion.order}.
+                </span>
+                {currentQuestion.stem}
+              </h2>
+
+              {/* Selectable Options A-D */}
+              <div
+                className="space-y-3"
+                role="radiogroup"
+                aria-label={`Options for Question ${currentQuestion.order}`}
+              >
+                {OPTION_KEYS.map((key) => {
+                  const selected = answers[currentQuestion.id] === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => handleSelectOption(currentQuestion.id, key)}
+                      className={`w-full text-left min-h-[56px] rounded-xl border px-4 py-3.5 flex items-start gap-3.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#264962] ${
+                        selected
+                          ? 'bg-[#EAF2F7] border-[#264962] text-[#1A3548]'
+                          : 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC] hover:border-[#CFC9BE]'
+                      }`}
+                    >
+                      <span
+                        className={`w-7 h-7 rounded-lg font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 ${
+                          selected
+                            ? 'bg-[#264962] text-white'
+                            : 'bg-white border border-[#E6E2DA] text-[#5E5952]'
+                        }`}
+                      >
+                        {key}
+                      </span>
+                      <span className="text-sm sm:text-[15px] leading-relaxed pt-0.5">
+                        {currentQuestion.options[key]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Footer Row inside card: Clear Selection + Reference Note */}
+              <div className="pt-4 border-t border-[#F3F1EC] flex flex-wrap items-center justify-between gap-3 text-xs text-[#5E5952]">
+                <span>
+                  Answers and explanations unlock after final submission (+2.00 / −0.67 / 0).
+                </span>
+                {answers[currentQuestion.id] && (
+                  <button
+                    type="button"
+                    onClick={() => handleClearOption(currentQuestion.id)}
+                    className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium text-[#864427] hover:bg-[#F9EFE8] cursor-pointer whitespace-nowrap"
+                  >
+                    Clear selection
+                  </button>
+                )}
+              </div>
+            </article>
+          )}
+
+          {/* Desktop Prev / Next Controls */}
+          <div className="hidden md:flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => handleNavigate(currentIndex - 1)}
+              disabled={currentIndex === 0}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-2 cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+              <span>Previous</span>
+            </button>
+
+            <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+              {currentIndex + 1} / {questions.length}
+            </span>
+
+            {currentIndex < questions.length - 1 ? (
+              <button
+                type="button"
+                onClick={() => handleNavigate(currentIndex + 1)}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#23211E] text-white text-sm font-medium hover:bg-[#3A3732] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <span>Next Question</span>
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowConfirmModal(true)}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer"
+              >
+                <Send className="w-4 h-4" aria-hidden="true" />
+                <span>Review &amp; Submit</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Desktop Question Palette Sidebar */}
+        <aside className="hidden lg:block lg:col-span-4 rounded-2xl bg-white border border-[#E6E2DA] p-6 space-y-5 sticky top-20">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-base font-semibold text-[#23211E]">
+              Question Palette
+            </h2>
+            <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+              {attemptedCount}/{questions.length} answered
+            </span>
+          </div>
+
+          <div className="grid grid-cols-5 gap-2">
+            {questions.map((q, idx) => {
+              const isCurrent = idx === currentIndex;
+              const isAttempted = Boolean(answers[q.id]);
+
+              let btnStyle = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC]';
+              if (isCurrent) {
+                btnStyle = 'bg-[#23211E] text-white border-[#23211E]';
+              } else if (isAttempted) {
+                btnStyle = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
+              }
+
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => handleNavigate(idx)}
+                  aria-label={`Go to Question ${idx + 1}, ${
+                    isAttempted ? 'Attempted' : 'Unanswered'
+                  }`}
+                  className={`h-10 rounded-xl border font-mono text-xs tabular-nums flex items-center justify-center cursor-pointer ${btnStyle}`}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Explicit Legend */}
+          <div className="pt-3 border-t border-[#F3F1EC] space-y-2 text-xs text-[#5E5952]">
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2">
+                <span className="w-3.5 h-3.5 rounded bg-[#EBF2EC] border border-[#C8DACB]" />
+                <span>Attempted</span>
+              </span>
+              <span className="font-mono tabular-nums text-[#23211E]">{attemptedCount}</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2">
+                <span className="w-3.5 h-3.5 rounded bg-[#FAF9F6] border border-[#E6E2DA]" />
+                <span>Unanswered</span>
+              </span>
+              <span className="font-mono tabular-nums text-[#23211E]">{unansweredCount}</span>
+            </div>
+          </div>
+
+          {/* Difficulty Structure Reference */}
+          <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
+            <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
+            <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
+            <p className="font-mono text-[11px] tabular-nums">Q13–17 Advanced · Q18–20 Challenging</p>
+          </div>
+        </aside>
+      </div>
+
+      {/* Mobile Compact Bottom Quiz Bar (<= 58px height for 15% sticky budget) */}
+      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] bg-white/95 backdrop-blur border-t border-[#E6E2DA] px-3 flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => handleNavigate(currentIndex - 1)}
+          disabled={currentIndex === 0}
+          className="min-h-[44px] px-3.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs font-medium text-[#23211E] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+        >
+          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+          <span>Prev</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowMobilePalette(true)}
+          className="min-h-[44px] px-3.5 rounded-xl border border-[#E6E2DA] bg-white text-xs font-mono font-medium text-[#23211E] tabular-nums inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <Grid className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
+          <span>
+            Palette ({attemptedCount}/{questions.length})
+          </span>
+        </button>
+
+        {currentIndex < questions.length - 1 ? (
+          <button
+            type="button"
+            onClick={() => handleNavigate(currentIndex + 1)}
+            className="min-h-[44px] px-4 rounded-xl bg-[#23211E] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+          >
+            <span>Next</span>
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setShowConfirmModal(true)}
+            className="min-h-[44px] px-4 rounded-xl bg-[#254D34] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+          >
+            <span>Submit</span>
+          </button>
+        )}
+      </div>
+
+      {/* Mobile Palette Bottom Sheet */}
+      {showMobilePalette && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Question Palette"
+        >
+          <div className="w-full bg-white rounded-t-3xl p-5 pb-7 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-[#23211E]">
+                  Question Palette
+                </h2>
+                <p className="text-xs text-[#5E5952] font-mono tabular-nums">
+                  {attemptedCount} Attempted · {unansweredCount} Unanswered
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobilePalette(false)}
+                aria-label="Close question palette"
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E6E2DA] flex items-center justify-center text-[#23211E] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-5 gap-2.5">
+              {questions.map((q, idx) => {
+                const isCurrent = idx === currentIndex;
+                const isAttempted = Boolean(answers[q.id]);
+                let cls = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA]';
+                if (isCurrent) cls = 'bg-[#23211E] text-white border-[#23211E]';
+                else if (isAttempted) cls = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
+
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => handleNavigate(idx)}
+                    className={`h-11 rounded-xl border font-mono text-sm tabular-nums flex items-center justify-center cursor-pointer ${cls}`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Before Final Submission Modal */}
+      {showConfirmModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="submit-confirm-title"
+        >
+          <div className="max-w-md w-full rounded-2xl bg-white border border-[#E6E2DA] p-6 sm:p-7 space-y-5 shadow-xl">
+            <div className="space-y-1.5">
+              <h2
+                id="submit-confirm-title"
+                className="font-display text-xl font-semibold text-[#23211E]"
+              >
+                Submit Day {String(day).padStart(2, '0')} Test?
+              </h2>
+              <p className="text-sm text-[#5E5952]">
+                Your responses will be graded on the server using the official UPSC CAPF Paper-I
+                marking scheme.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-center">
+              <div className="rounded-xl bg-[#EBF2EC] p-3.5">
+                <p className="text-xs text-[#254D34]">Attempted</p>
+                <p className="font-mono text-2xl font-semibold text-[#254D34] tabular-nums">
+                  {attemptedCount}
+                </p>
+              </div>
+              <div className="rounded-xl bg-[#F3F1EC] p-3.5">
+                <p className="text-xs text-[#5E5952]">Unanswered</p>
+                <p className="font-mono text-2xl font-semibold text-[#23211E] tabular-nums">
+                  {unansweredCount}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-3.5 text-xs text-[#5E5952] leading-relaxed">
+              <span className="font-semibold text-[#23211E]">Scoring Rule: </span>
+              +2.00 marks per correct answer, −0.67 (1/3rd) penalty per incorrect answer, and 0
+              marks for unattempted questions.
+            </div>
+
+            {submitError && (
+              <p className="text-xs text-[#864427] bg-[#F9EFE8] border border-[#E7CFC0] rounded-xl p-3">
+                {submitError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowConfirmModal(false)}
+                disabled={submitting}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer"
+              >
+                Keep Reviewing
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSubmit}
+                disabled={submitting}
+                className="min-h-[44px] px-5 py-2 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] disabled:opacity-60 cursor-pointer"
+              >
+                {submitting ? 'Grading…' : 'Confirm & Submit'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

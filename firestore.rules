@@ -1,0 +1,223 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: DailySessionDraft
+    function isValidSessionDraft(data, userId) {
+      return data.keys().hasAll(['userId', 'day', 'currentIndex', 'answers', 'startedAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'day', 'currentIndex', 'answers', 'startedAt', 'updatedAt'])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 50
+        && data.currentIndex is int
+        && data.currentIndex >= 0
+        && data.currentIndex <= 19
+        && data.answers is map
+        && data.answers.size() <= 25
+        && data.startedAt is string
+        && data.startedAt.size() >= 10
+        && data.startedAt.size() <= 40
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: QuizAttempt (append-only historical record)
+    function isValidQuizAttempt(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'day',
+          'attemptNumber',
+          'totalQuestions',
+          'attemptedCount',
+          'correctCount',
+          'incorrectCount',
+          'unansweredCount',
+          'score',
+          'maxScore',
+          'accuracyPct',
+          'answers',
+          'subjectBreakdown',
+          'topicBreakdown',
+          'submittedAt',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'day',
+          'attemptNumber',
+          'totalQuestions',
+          'attemptedCount',
+          'correctCount',
+          'incorrectCount',
+          'unansweredCount',
+          'score',
+          'maxScore',
+          'accuracyPct',
+          'answers',
+          'subjectBreakdown',
+          'topicBreakdown',
+          'submittedAt',
+          'createdAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.day is int
+        && data.day >= 1
+        && data.day <= 50
+        && data.attemptNumber is int
+        && data.attemptNumber >= 1
+        && data.attemptNumber <= 500
+        && data.totalQuestions is int
+        && data.totalQuestions >= 1
+        && data.totalQuestions <= 20
+        && data.attemptedCount is int
+        && data.attemptedCount >= 0
+        && data.attemptedCount <= data.totalQuestions
+        && data.correctCount is int
+        && data.correctCount >= 0
+        && data.correctCount <= data.attemptedCount
+        && data.incorrectCount is int
+        && data.incorrectCount >= 0
+        && data.incorrectCount <= data.attemptedCount
+        && data.unansweredCount is int
+        && data.unansweredCount >= 0
+        && data.unansweredCount <= data.totalQuestions
+        && (data.correctCount + data.incorrectCount + data.unansweredCount) == data.totalQuestions
+        && data.score is number
+        && data.score >= -20
+        && data.score <= 40
+        && data.maxScore is number
+        && data.maxScore >= 1
+        && data.maxScore <= 40
+        && data.accuracyPct is number
+        && data.accuracyPct >= 0
+        && data.accuracyPct <= 100
+        && data.answers is map
+        && data.answers.size() <= 25
+        && data.subjectBreakdown is list
+        && data.subjectBreakdown.size() <= 10
+        && (data.subjectBreakdown.size() == 0 || data.subjectBreakdown[0] is map)
+        && data.topicBreakdown is list
+        && data.topicBreakdown.size() <= 25
+        && (data.topicBreakdown.size() == 0 || data.topicBreakdown[0] is map)
+        && data.submittedAt is string
+        && data.submittedAt.size() >= 10
+        && data.submittedAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    // User Profiles (strict PII owner isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+
+      allow delete: if false;
+
+      // In-progress daily session drafts
+      match /sessionDrafts/{dayId} {
+        allow get: if isValidId(userId) && isValidId(dayId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(dayId)
+          && isOwner(userId)
+          && isValidSessionDraft(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(dayId)
+          && isOwner(userId)
+          && isValidSessionDraft(incoming(), userId)
+          && incoming().userId == existing().userId
+          && incoming().day == existing().day
+          && incoming().startedAt == existing().startedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['answers', 'currentIndex', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isValidId(userId) && isValidId(dayId) && isOwner(userId);
+      }
+
+      // Immutable historical quiz attempts (retakes append new docs, never overwrite)
+      match /quizAttempts/{attemptId} {
+        allow get: if isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(attemptId)
+          && isOwner(userId)
+          && isValidQuizAttempt(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+  }
+}

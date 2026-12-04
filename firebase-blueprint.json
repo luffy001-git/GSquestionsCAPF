@@ -1,0 +1,161 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner profile for the CAPF General Science 50-Day Challenge.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "DailySessionDraft": {
+      "title": "DailySessionDraft",
+      "description": "Persisted in-progress selections for a daily 20-question session so browser refresh preserves progress.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "day": {
+          "type": "integer",
+          "description": "Day number from 1 to 50"
+        },
+        "currentIndex": {
+          "type": "integer",
+          "description": "Zero-based active question index (0-19)"
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of questionId to selected option A/B/C/D"
+        },
+        "startedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "day", "currentIndex", "answers", "startedAt", "updatedAt"]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Immutable historical quiz attempt graded server-side under UPSC CAPF Paper-I marking rules.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "day": {
+          "type": "integer"
+        },
+        "attemptNumber": {
+          "type": "integer"
+        },
+        "totalQuestions": {
+          "type": "integer"
+        },
+        "attemptedCount": {
+          "type": "integer"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "incorrectCount": {
+          "type": "integer"
+        },
+        "unansweredCount": {
+          "type": "integer"
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "accuracyPct": {
+          "type": "number"
+        },
+        "answers": {
+          "type": "object"
+        },
+        "subjectBreakdown": {
+          "type": "array"
+        },
+        "topicBreakdown": {
+          "type": "array"
+        },
+        "submittedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "day",
+        "attemptNumber",
+        "totalQuestions",
+        "attemptedCount",
+        "correctCount",
+        "incorrectCount",
+        "unansweredCount",
+        "score",
+        "maxScore",
+        "accuracyPct",
+        "answers",
+        "subjectBreakdown",
+        "topicBreakdown",
+        "submittedAt",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile document strictly isolated to its owner."
+    },
+    "/users/{userId}/sessionDrafts/{dayId}": {
+      "schema": { "$ref": "#/entities/DailySessionDraft" },
+      "description": "In-progress daily quiz draft per user and day (day-1 through day-50)."
+    },
+    "/users/{userId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttempt" },
+      "description": "Append-only historical quiz attempts preserving original results across retakes."
+    }
+  }
+}
