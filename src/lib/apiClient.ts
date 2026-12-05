@@ -3,16 +3,25 @@ import {
   gradeSession,
   stripQuestionForClient,
 } from './scoring';
+import {
+  aggregateMistakesAndBookmarks,
+  gradeMistakesDrillSession,
+} from './mistakesLogic';
 import type {
   BankSummaryResponse,
   DayCurriculumBlueprint,
   DifficultyLevel,
   GradedQuizResult,
+  MistakeBookmarkItem,
+  MistakesDrillResult,
   OptionKey,
   PublicQuestion,
   QuestionAuditRecord,
+  QuestionRecord,
   ScienceSubject,
   SourceClassification,
+  StoredQuizAttempt,
+  StudyExtrasState,
   VerificationStatus,
 } from '../types/quiz';
 
@@ -242,3 +251,78 @@ export async function fetchAuditLogRecords(
 
   return records;
 }
+
+export async function resolveMistakesAndBookmarks(
+  attempts: StoredQuizAttempt[],
+  extras: StudyExtrasState,
+  signal?: AbortSignal
+): Promise<MistakeBookmarkItem[]> {
+  const compactAttempts = attempts.slice(-300).map((att) => ({
+    day: att.day,
+    answers: att.answers,
+    submittedAt: att.submittedAt,
+  }));
+
+  const remote = await fetchJsonIfAvailable<{ items: MistakeBookmarkItem[] }>(
+    '/api/mistakes/resolve',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        attempts: compactAttempts,
+        bookmarkedIds: extras.bookmarkedIds,
+        masteredMistakeIds: extras.masteredMistakeIds,
+        masteredAt: extras.masteredAt,
+      }),
+      signal,
+    }
+  );
+  if (remote.ok) return Array.isArray(remote.data.items) ? remote.data.items : [];
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load mistakes and bookmarks.');
+  }
+
+  const bank = await import('../data/questions');
+  return aggregateMistakesAndBookmarks(bank.ALL_VERIFIED_QUESTIONS, compactAttempts, extras);
+}
+
+export async function gradeMistakesDrill(
+  questionIds: string[],
+  answers: Record<string, OptionKey | null>,
+  authToken?: string
+): Promise<MistakesDrillResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+  const remote = await fetchJsonIfAvailable<{ result: MistakesDrillResult }>(
+    '/api/mistakes/drill-grade',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ questionIds, answers }),
+    }
+  );
+  if (remote.ok) {
+    if (!remote.data.result) throw new Error('Drill grading returned an empty result.');
+    return remote.data.result;
+  }
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to grade mistakes drill.');
+  }
+
+  const bank = await import('../data/questions');
+  const questionMap = new Map(bank.ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+  const seen = new Set<string>();
+  const matched: QuestionRecord[] = [];
+  for (const id of questionIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const q = questionMap.get(id);
+    if (q) matched.push(q);
+  }
+  if (matched.length === 0) {
+    throw new Error('No verified questions found for this mistakes drill.');
+  }
+  return gradeMistakesDrillSession(matched, answers);
+}
+

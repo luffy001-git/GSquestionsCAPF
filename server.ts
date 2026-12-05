@@ -13,9 +13,15 @@ import {
 } from './src/data/questions/index';
 import { gradeSession, stripQuestionForClient } from './src/lib/scoring';
 import {
+  aggregateMistakesAndBookmarks,
+  gradeMistakesDrillSession,
+} from './src/lib/mistakesLogic';
+import {
   AuditLogQuerySchema,
   DayParamSchema,
   GradePayloadSchema,
+  MistakesDrillGradePayloadSchema,
+  MistakesResolvePayloadSchema,
   SlidingWindowRateLimiter,
   createBasicBotProtectionMiddleware,
   createCorsMiddleware,
@@ -112,6 +118,7 @@ async function createServer() {
   app.use('/api', createCorsMiddleware(allowedOrigins));
   app.use('/api', createRateLimitMiddleware(readRateLimiter, 'api-read'));
   app.use('/api', requireJsonContentType);
+  app.use('/api/mistakes/resolve', express.json({ limit: '128kb', strict: true }));
   app.use('/api', express.json({ limit: '16kb', strict: true }));
 
   // 1. Bank Summary & Marking Scheme
@@ -282,6 +289,63 @@ async function createServer() {
       records,
     });
   });
+
+  // 7. Mistakes & Bookmarks Aggregation (withholds answers for unsubmitted bookmarked days)
+  app.post('/api/mistakes/resolve', (req: Request, res: Response) => {
+    const parsed = MistakesResolvePayloadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid mistakes resolution payload.' });
+    }
+
+    const { attempts, bookmarkedIds, masteredMistakeIds, masteredAt } = parsed.data;
+    const items = aggregateMistakesAndBookmarks(ALL_VERIFIED_QUESTIONS, attempts, {
+      bookmarkedIds,
+      masteredMistakeIds,
+      masteredAt,
+    });
+
+    return res.json({ items });
+  });
+
+  // 8. Focused Mistakes Drill Grading
+  app.post(
+    '/api/mistakes/drill-grade',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'mistakes-drill-grade'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+
+      const parsed = MistakesDrillGradePayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid mistakes drill payload.' });
+      }
+
+      const { questionIds, answers } = parsed.data;
+      const questionMap = new Map(ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+      const seen = new Set<string>();
+      const matchedQuestions: QuestionRecord[] = [];
+      for (const id of questionIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const found = questionMap.get(id);
+        if (found) matchedQuestions.push(found);
+      }
+
+      if (matchedQuestions.length === 0) {
+        return res.status(404).json({ error: 'No matching verified questions found for drill.' });
+      }
+
+      const sanitizedAnswers = sanitizeAnswersForQuestions(matchedQuestions, answers);
+      const result = gradeMistakesDrillSession(matchedQuestions, sanitizedAnswers);
+      return res.json({
+        verifiedByServer: true,
+        authenticatedUid: authResult.uid,
+        result,
+      });
+    }
+  );
 
   // Unknown API route handler
   app.use('/api', (_req: Request, res: Response) => {

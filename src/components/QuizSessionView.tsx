@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -37,6 +39,8 @@ interface QuizSessionViewProps {
   onReviewHistoricalAttempt: (attempt: StoredQuizAttempt) => Promise<GradedQuizResult>;
   onBackToCalendar: () => void;
   onOpenProgress: () => void;
+  bookmarkedIds?: string[];
+  onToggleBookmark?: (questionId: string) => void;
 }
 
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
@@ -54,6 +58,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   onReviewHistoricalAttempt,
   onBackToCalendar,
   onOpenProgress,
+  bookmarkedIds = [],
+  onToggleBookmark,
 }) => {
   // Modes: 'overview' (when day already has historical attempts and no active retake), 'active', 'review'
   const [mode, setMode] = useState<'overview' | 'active' | 'review'>('active');
@@ -233,6 +239,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         onRetake={handleStartRetake}
         onBackToCalendar={onBackToCalendar}
         onOpenProgress={onOpenProgress}
+        bookmarkedIds={bookmarkedIds}
+        onToggleBookmark={onToggleBookmark}
       />
     );
   }
@@ -386,16 +394,44 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         <div className="lg:col-span-8 space-y-5">
           {currentQuestion && (
             <article className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-8 space-y-6">
-              {/* Quiet unboxed metadata line */}
+              {/* Quiet unboxed metadata line + bookmark toggle */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E5952]">
                 <div>
                   <span className="font-medium text-[#23211E]">{currentQuestion.subject}</span>{' '}
                   <span aria-hidden="true">·</span> {currentQuestion.topic}{' '}
                   <span aria-hidden="true">·</span> {currentQuestion.difficulty}
                 </div>
-                <div className="font-mono text-[11px] tabular-nums">
-                  {currentQuestion.sourceClassification}
-                  {currentQuestion.sourceYear ? ` (${currentQuestion.sourceYear})` : ''}
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-[11px] tabular-nums">
+                    {currentQuestion.sourceClassification}
+                    {currentQuestion.sourceYear ? ` (${currentQuestion.sourceYear})` : ''}
+                  </span>
+                  {onToggleBookmark && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleBookmark(currentQuestion.id)}
+                      aria-pressed={bookmarkedIds.includes(currentQuestion.id)}
+                      aria-label={
+                        bookmarkedIds.includes(currentQuestion.id)
+                          ? `Remove bookmark for Question ${currentQuestion.order}`
+                          : `Bookmark Question ${currentQuestion.order}`
+                      }
+                      className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                        bookmarkedIds.includes(currentQuestion.id)
+                          ? 'bg-[#F1EEF6] border-[#D7CFE6] text-[#4A3966]'
+                          : 'bg-[#FAF9F6] border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
+                      }`}
+                    >
+                      {bookmarkedIds.includes(currentQuestion.id) ? (
+                        <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      ) : (
+                        <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {bookmarkedIds.includes(currentQuestion.id) ? 'Bookmarked' : 'Bookmark'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 

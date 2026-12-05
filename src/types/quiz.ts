@@ -232,3 +232,49 @@ export interface BankSummaryResponse {
     lastAuditedAt: string;
   };
 }
+
+export interface StudyExtrasState {
+  bookmarkedIds: string[];
+  masteredMistakeIds: string[];
+  masteredAt: Record<string, string>;
+}
+
+export interface MistakeBookmarkItem {
+  questionId: string;
+  day: number;
+  order: number;
+  subject: ScienceSubject;
+  topic: string;
+  difficulty: DifficultyLevel;
+  sourceClassification: SourceClassification;
+  sourceYear: number | null;
+  sourceReference: string;
+  referenceText: string;
+  ncertChapter: string;
+  stem: string;
+  options: Record<OptionKey, string>;
+  isWrong: boolean;
+  isActiveMistake: boolean;
+  isMastered: boolean;
+  isBookmarked: boolean;
+  wrongCount: number;
+  lastSelectedOption: OptionKey | null;
+  lastAttemptedAt: string | null;
+  solutionUnlocked: boolean;
+  correctOption: OptionKey | null;
+  explanation: string | null;
+}
+
+export interface MistakesDrillResult {
+  totalQuestions: number;
+  attemptedCount: number;
+  correctCount: number;
+  incorrectCount: number;
+  unansweredCount: number;
+  accuracyPct: number;
+  newlyMasteredIds: string[];
+  stillIncorrectIds: string[];
+  reviews: QuestionReviewItem[];
+  gradedAt: string;
+}
+

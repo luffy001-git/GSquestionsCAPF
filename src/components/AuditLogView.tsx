@@ -10,6 +10,7 @@ import {
 interface AuditLogViewProps {
   bankSummary: BankSummaryResponse | null;
   onOpenDay: (day: number) => void;
+  embedded?: boolean;
 }
 
 const SOURCE_OPTIONS: SourceClassification[] = [
@@ -19,7 +20,11 @@ const SOURCE_OPTIONS: SourceClassification[] = [
   'Supplementary practice',
 ];
 
-export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenDay }) => {
+export const AuditLogView: React.FC<AuditLogViewProps> = ({
+  bankSummary,
+  onOpenDay,
+  embedded = false,
+}) => {
   const [records, setRecords] = useState<AuditLogRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -57,22 +62,24 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenD
   const pctVerified = Math.round((verifiedCount / targetSlots) * 100);
 
   return (
-    <div className="space-y-8 pb-16 pt-2">
+    <div className={embedded ? 'space-y-6' : 'space-y-8 pb-16 pt-2'}>
       {/* Header */}
-      <div className="pb-6 border-b border-[#E6E2DA] space-y-2">
-        <p className="text-xs text-[#5E5952]">
-          Academic Quality Assurance · Non-Negotiable Fact-Checking Pipeline
-        </p>
-        <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#23211E]">
-          Source &amp; Verification Audit Log
-        </h1>
-        <p className="text-sm text-[#5E5952] max-w-2xl leading-relaxed">
-          Every published question is audited for source authenticity, independent answer
-          verification, NCERT/reference alignment, and unambiguous scientific units. Answer keys are
-          intentionally withheld here so you can inspect citations without spoiling unattempted
-          sessions.
-        </p>
-      </div>
+      {!embedded && (
+        <div className="pb-6 border-b border-[#E6E2DA] space-y-2">
+          <p className="text-xs text-[#5E5952]">
+            Academic Quality Assurance · Non-Negotiable Fact-Checking Pipeline
+          </p>
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#23211E]">
+            Source &amp; Verification Audit Log
+          </h1>
+          <p className="text-sm text-[#5E5952] max-w-2xl leading-relaxed">
+            Every published question is audited for source authenticity, independent answer
+            verification, NCERT/reference alignment, and unambiguous scientific units. Answer keys
+            are intentionally withheld here so you can inspect citations without spoiling
+            unattempted sessions.
+          </p>
+        </div>
+      )}
 
       {/* Transparent 1,000-Slot Progress & Source Breakdown */}
       {bankSummary && (

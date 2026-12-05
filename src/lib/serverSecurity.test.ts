@@ -5,6 +5,8 @@ import {
   AuditLogQuerySchema,
   DayParamSchema,
   GradePayloadSchema,
+  MistakesDrillGradePayloadSchema,
+  MistakesResolvePayloadSchema,
   SlidingWindowRateLimiter,
   createBasicBotProtectionMiddleware,
   createSecurityHeadersMiddleware,
@@ -211,4 +213,44 @@ test('Strict Zod schemas reject unexpected fields, oversized queries, and invali
     }).success,
     false
   );
+
+  // Mistakes resolve & drill schemas accept valid payloads and reject unexpected/malicious fields
+  assert.equal(
+    MistakesResolvePayloadSchema.safeParse({
+      attempts: [
+        {
+          day: 1,
+          answers: { 'CAPF-D01-Q01': 'A' },
+          submittedAt: '2026-01-01T10:00:00.000Z',
+        },
+      ],
+      bookmarkedIds: ['CAPF-D01-Q02'],
+      masteredMistakeIds: [],
+      masteredAt: {},
+    }).success,
+    true
+  );
+  assert.equal(
+    MistakesResolvePayloadSchema.safeParse({
+      attempts: [],
+      bookmarkedIds: ['../bad'],
+      masteredMistakeIds: [],
+    }).success,
+    false
+  );
+  assert.equal(
+    MistakesDrillGradePayloadSchema.safeParse({
+      questionIds: ['CAPF-D01-Q01'],
+      answers: { 'CAPF-D01-Q01': 'B' },
+    }).success,
+    true
+  );
+  assert.equal(
+    MistakesDrillGradePayloadSchema.safeParse({
+      questionIds: [],
+      answers: {},
+    }).success,
+    false
+  );
 });
+

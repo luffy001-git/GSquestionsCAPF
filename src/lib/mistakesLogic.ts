@@ -1,0 +1,349 @@
+import type {
+  MistakeBookmarkItem,
+  MistakesDrillResult,
+  OptionKey,
+  QuestionRecord,
+  QuestionReviewItem,
+  ScienceSubject,
+  StoredQuizAttempt,
+  StudyExtrasState,
+} from '../types/quiz';
+import { CAPF_CORRECT_MARKS, CAPF_NEGATIVE_PENALTY, CAPF_UNANSWERED_MARKS, round2 } from './scoring';
+
+const STUDY_EXTRAS_STORAGE_KEY = 'knowmetry_study_extras_v1';
+
+export function extractNcertChapterLabel(referenceText: string): string {
+  if (!referenceText) return 'General NCERT Science';
+
+  const classMatch = referenceText.match(/NCERT\s+Class\s+([IVX]+|\d+)/i);
+  const chMatch = referenceText.match(/Ch\.?\s*(\d+)/i);
+
+  if (classMatch && chMatch) {
+    return `NCERT Class ${classMatch[1].toUpperCase()} · Ch. ${chMatch[1]}`;
+  }
+  if (classMatch) {
+    return `NCERT Class ${classMatch[1].toUpperCase()}`;
+  }
+  const trimmed = referenceText.split(/[;—-]/)[0]?.trim();
+  return trimmed && trimmed.length <= 44 ? trimmed : 'NCERT General Science';
+}
+
+export function loadStudyExtras(): StudyExtrasState {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { bookmarkedIds: [], masteredMistakeIds: [], masteredAt: {} };
+    }
+    const raw = window.localStorage.getItem(STUDY_EXTRAS_STORAGE_KEY);
+    if (!raw || raw.length > 256_000) {
+      return { bookmarkedIds: [], masteredMistakeIds: [], masteredAt: {} };
+    }
+    const parsed = JSON.parse(raw) as Partial<StudyExtrasState>;
+    const cleanId = (v: unknown): v is string =>
+      typeof v === 'string' && /^[A-Z0-9-]{3,40}$/.test(v);
+
+    const bookmarkedIds = Array.isArray(parsed.bookmarkedIds)
+      ? Array.from(new Set(parsed.bookmarkedIds.filter(cleanId))).slice(0, 1000)
+      : [];
+
+    const masteredMistakeIds = Array.isArray(parsed.masteredMistakeIds)
+      ? Array.from(new Set(parsed.masteredMistakeIds.filter(cleanId))).slice(0, 1000)
+      : [];
+
+    const masteredAt: Record<string, string> = {};
+    if (parsed.masteredAt && typeof parsed.masteredAt === 'object' && !Array.isArray(parsed.masteredAt)) {
+      for (const [k, v] of Object.entries(parsed.masteredAt)) {
+        if (cleanId(k) && typeof v === 'string' && v.length <= 40) {
+          masteredAt[k] = v;
+        }
+      }
+    }
+
+    return { bookmarkedIds, masteredMistakeIds, masteredAt };
+  } catch {
+    return { bookmarkedIds: [], masteredMistakeIds: [], masteredAt: {} };
+  }
+}
+
+export function saveStudyExtras(state: StudyExtrasState): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(STUDY_EXTRAS_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota issues in restricted browsers
+  }
+}
+
+export function toggleBookmarkInExtras(state: StudyExtrasState, questionId: string): StudyExtrasState {
+  const exists = state.bookmarkedIds.includes(questionId);
+  const bookmarkedIds = exists
+    ? state.bookmarkedIds.filter((id) => id !== questionId)
+    : [...state.bookmarkedIds, questionId];
+  return { ...state, bookmarkedIds };
+}
+
+export function applyDrillMasteryToExtras(
+  state: StudyExtrasState,
+  newlyMasteredIds: string[],
+  stillIncorrectIds: string[],
+  nowIso: string = new Date().toISOString()
+): StudyExtrasState {
+  const masteredSet = new Set(state.masteredMistakeIds);
+  const nextMasteredAt = { ...state.masteredAt };
+
+  for (const id of newlyMasteredIds) {
+    masteredSet.add(id);
+    nextMasteredAt[id] = nowIso;
+  }
+  for (const id of stillIncorrectIds) {
+    masteredSet.delete(id);
+    delete nextMasteredAt[id];
+  }
+
+  return {
+    ...state,
+    masteredMistakeIds: Array.from(masteredSet),
+    masteredAt: nextMasteredAt,
+  };
+}
+
+export function toggleMasteredInExtras(
+  state: StudyExtrasState,
+  questionId: string,
+  nowIso: string = new Date().toISOString()
+): StudyExtrasState {
+  const isCurrentlyMastered = state.masteredMistakeIds.includes(questionId);
+  const nextMasteredAt = { ...state.masteredAt };
+  if (isCurrentlyMastered) {
+    delete nextMasteredAt[questionId];
+    return {
+      ...state,
+      masteredMistakeIds: state.masteredMistakeIds.filter((id) => id !== questionId),
+      masteredAt: nextMasteredAt,
+    };
+  }
+  nextMasteredAt[questionId] = nowIso;
+  return {
+    ...state,
+    masteredMistakeIds: [...state.masteredMistakeIds, questionId],
+    masteredAt: nextMasteredAt,
+  };
+}
+
+export interface CompactAttemptInput {
+  day: number;
+  answers: Record<string, OptionKey | null>;
+  submittedAt: string;
+}
+
+export function aggregateMistakesAndBookmarks(
+  allQuestions: QuestionRecord[],
+  attempts: Array<Pick<StoredQuizAttempt, 'day' | 'answers' | 'submittedAt'>>,
+  extras: StudyExtrasState
+): MistakeBookmarkItem[] {
+  const questionMap = new Map<string, QuestionRecord>();
+  for (const q of allQuestions) {
+    questionMap.set(q.id, q);
+  }
+
+  const sortedAttempts = [...attempts].sort(
+    (a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
+  );
+
+  const submittedDays = new Set<number>();
+  const wrongStats = new Map<
+    string,
+    {
+      wrongCount: number;
+      lastSelectedOption: OptionKey | null;
+      lastWrongAt: string;
+      latestOutcomeCorrect: boolean;
+      lastAttemptedAt: string;
+    }
+  >();
+
+  for (const att of sortedAttempts) {
+    submittedDays.add(att.day);
+    const dayQuestions = allQuestions.filter((q) => q.day === att.day);
+    for (const q of dayQuestions) {
+      const picked = att.answers?.[q.id] ?? null;
+      if (picked !== 'A' && picked !== 'B' && picked !== 'C' && picked !== 'D') {
+        continue;
+      }
+      const isCorrect = picked === q.correctOption;
+      const existing = wrongStats.get(q.id);
+      if (!isCorrect) {
+        wrongStats.set(q.id, {
+          wrongCount: (existing?.wrongCount ?? 0) + 1,
+          lastSelectedOption: picked,
+          lastWrongAt: att.submittedAt,
+          latestOutcomeCorrect: false,
+          lastAttemptedAt: att.submittedAt,
+        });
+      } else if (existing) {
+        wrongStats.set(q.id, {
+          ...existing,
+          latestOutcomeCorrect: true,
+          lastAttemptedAt: att.submittedAt,
+        });
+      }
+    }
+  }
+
+  const bookmarkSet = new Set(extras.bookmarkedIds);
+  const masteredSet = new Set(extras.masteredMistakeIds);
+
+  const relevantIds = new Set<string>([...wrongStats.keys(), ...bookmarkSet]);
+  const items: MistakeBookmarkItem[] = [];
+
+  for (const qId of relevantIds) {
+    const q = questionMap.get(qId);
+    if (!q) continue;
+
+    const stats = wrongStats.get(qId);
+    const isWrong = Boolean(stats && stats.wrongCount > 0);
+    const isBookmarked = bookmarkSet.has(qId);
+
+    // Check whether the user mastered this mistake AFTER their most recent wrong attempt
+    const masteredTimestamp = extras.masteredAt[qId];
+    const masteredExplicitlyAfterLastWrong =
+      masteredSet.has(qId) &&
+      (!stats ||
+        !masteredTimestamp ||
+        new Date(masteredTimestamp).getTime() >= new Date(stats.lastWrongAt).getTime());
+
+    const isMastered = Boolean(
+      isWrong && (masteredExplicitlyAfterLastWrong || stats?.latestOutcomeCorrect)
+    );
+    const isActiveMistake = isWrong && !isMastered;
+    const solutionUnlocked = submittedDays.has(q.day);
+
+    items.push({
+      questionId: q.id,
+      day: q.day,
+      order: q.order,
+      subject: q.subject,
+      topic: q.topic,
+      difficulty: q.difficulty,
+      sourceClassification: q.sourceClassification,
+      sourceYear: q.sourceYear,
+      sourceReference: q.sourceReference,
+      referenceText: q.audit.referenceText,
+      ncertChapter: extractNcertChapterLabel(q.audit.referenceText),
+      stem: q.stem,
+      options: { ...q.options },
+      isWrong,
+      isActiveMistake,
+      isMastered,
+      isBookmarked,
+      wrongCount: stats?.wrongCount ?? 0,
+      lastSelectedOption: stats?.lastSelectedOption ?? null,
+      lastAttemptedAt: stats?.lastAttemptedAt ?? null,
+      solutionUnlocked,
+      correctOption: solutionUnlocked ? q.correctOption : null,
+      explanation: solutionUnlocked ? q.explanation : null,
+    });
+  }
+
+  // Sort: active mistakes first (most missed first), then bookmarked, then mastered, then day/order
+  items.sort((a, b) => {
+    if (a.isActiveMistake !== b.isActiveMistake) return a.isActiveMistake ? -1 : 1;
+    if (a.wrongCount !== b.wrongCount) return b.wrongCount - a.wrongCount;
+    if (a.day !== b.day) return a.day - b.day;
+    return a.order - b.order;
+  });
+
+  return items;
+}
+
+export type MistakeFilterTab = 'all' | 'wrong' | 'bookmarked' | 'mastered';
+
+export function filterMistakeBookmarkItems(
+  items: MistakeBookmarkItem[],
+  filters: {
+    tab: MistakeFilterTab;
+    subject: ScienceSubject | '';
+    ncertChapter: string;
+  }
+): MistakeBookmarkItem[] {
+  return items.filter((item) => {
+    if (filters.tab === 'wrong' && !item.isActiveMistake) return false;
+    if (filters.tab === 'bookmarked' && !item.isBookmarked) return false;
+    if (filters.tab === 'mastered' && !item.isMastered) return false;
+    if (filters.subject && item.subject !== filters.subject) return false;
+    if (filters.ncertChapter && item.ncertChapter !== filters.ncertChapter) return false;
+    return true;
+  });
+}
+
+export function gradeMistakesDrillSession(
+  questions: QuestionRecord[],
+  answers: Record<string, OptionKey | null | undefined>,
+  gradedAtIso: string = new Date().toISOString()
+): MistakesDrillResult {
+  let correctCount = 0;
+  let incorrectCount = 0;
+  let unansweredCount = 0;
+  const newlyMasteredIds: string[] = [];
+  const stillIncorrectIds: string[] = [];
+
+  const reviews: QuestionReviewItem[] = questions.map((q, idx) => {
+    const rawSelected = answers[q.id];
+    const selectedOption: OptionKey | null =
+      rawSelected === 'A' || rawSelected === 'B' || rawSelected === 'C' || rawSelected === 'D'
+        ? rawSelected
+        : null;
+
+    const isUnanswered = selectedOption === null;
+    const isCorrect = !isUnanswered && selectedOption === q.correctOption;
+
+    let marksAwarded = CAPF_UNANSWERED_MARKS;
+    if (isCorrect) {
+      correctCount += 1;
+      marksAwarded = CAPF_CORRECT_MARKS;
+      newlyMasteredIds.push(q.id);
+    } else if (!isUnanswered) {
+      incorrectCount += 1;
+      marksAwarded = -CAPF_NEGATIVE_PENALTY;
+      stillIncorrectIds.push(q.id);
+    } else {
+      unansweredCount += 1;
+    }
+
+    return {
+      questionId: q.id,
+      order: idx + 1,
+      subject: q.subject,
+      topic: q.topic,
+      difficulty: q.difficulty,
+      sourceClassification: q.sourceClassification,
+      sourceYear: q.sourceYear,
+      sourceReference: q.sourceReference,
+      verificationStatus: q.verificationStatus,
+      referenceText: q.audit.referenceText,
+      stem: q.stem,
+      options: { ...q.options },
+      selectedOption,
+      correctOption: q.correctOption,
+      isCorrect,
+      isUnanswered,
+      marksAwarded: round2(marksAwarded),
+      explanation: q.explanation,
+    };
+  });
+
+  const attemptedCount = correctCount + incorrectCount;
+  const accuracyPct = attemptedCount > 0 ? round2((correctCount / attemptedCount) * 100) : 0;
+
+  return {
+    totalQuestions: questions.length,
+    attemptedCount,
+    correctCount,
+    incorrectCount,
+    unansweredCount,
+    accuracyPct,
+    newlyMasteredIds,
+    stillIncorrectIds,
+    reviews,
+    gradedAt: gradedAtIso,
+  };
+}

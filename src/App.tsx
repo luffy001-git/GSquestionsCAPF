@@ -8,10 +8,11 @@ import {
 import {
   BarChart3,
   BookOpenCheck,
+  BookmarkCheck,
   CalendarDays,
-  FileCheck2,
   LogIn,
   LogOut,
+  ShieldCheck,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from './lib/firebase';
 import {
@@ -21,6 +22,13 @@ import {
   gradeDayQuiz,
   reviewHistoricalDayQuiz,
 } from './lib/apiClient';
+import {
+  applyDrillMasteryToExtras,
+  loadStudyExtras,
+  saveStudyExtras,
+  toggleBookmarkInExtras,
+  toggleMasteredInExtras,
+} from './lib/mistakesLogic';
 import { computeUserProgress } from './lib/scoring';
 import {
   buildStoredAttemptRecord,
@@ -41,6 +49,7 @@ import type {
   OptionKey,
   PublicQuestion,
   StoredQuizAttempt,
+  StudyExtrasState,
 } from './types/quiz';
 import { CalendarView } from './components/CalendarView';
 
@@ -50,11 +59,16 @@ const QuizSessionView = lazy(() =>
 const ProgressDashboard = lazy(() =>
   import('./components/ProgressDashboard').then((m) => ({ default: m.ProgressDashboard }))
 );
-const AuditLogView = lazy(() =>
-  import('./components/AuditLogView').then((m) => ({ default: m.AuditLogView }))
+const MistakesBookmarksView = lazy(() =>
+  import('./components/MistakesBookmarksView').then((m) => ({
+    default: m.MistakesBookmarksView,
+  }))
+);
+const AboutBankModal = lazy(() =>
+  import('./components/AboutBankModal').then((m) => ({ default: m.AboutBankModal }))
 );
 
-type AppTab = 'calendar' | 'practice' | 'progress' | 'audit';
+type AppTab = 'calendar' | 'practice' | 'progress' | 'mistakes';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('calendar');
@@ -80,6 +94,9 @@ export default function App() {
   const [attempts, setAttempts] = useState<StoredQuizAttempt[]>(() => {
     return loadLocalStudyData().attempts;
   });
+  const [studyExtras, setStudyExtras] = useState<StudyExtrasState>(() => loadStudyExtras());
+  const [showAboutBankModal, setShowAboutBankModal] = useState(false);
+  const [mistakesDrillActive, setMistakesDrillActive] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   // 1. Load bank summary & 50-day syllabus blueprints from Express server (with static fallback)
@@ -283,6 +300,37 @@ export default function App() {
     [user]
   );
 
+  const handleToggleBookmark = useCallback((questionId: string) => {
+    setStudyExtras((prev) => {
+      const next = toggleBookmarkInExtras(prev, questionId);
+      saveStudyExtras(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleMastered = useCallback((questionId: string) => {
+    setStudyExtras((prev) => {
+      const next = toggleMasteredInExtras(prev, questionId);
+      saveStudyExtras(next);
+      return next;
+    });
+  }, []);
+
+  const handleApplyDrillMastery = useCallback(
+    (newlyMasteredIds: string[], stillIncorrectIds: string[]) => {
+      setStudyExtras((prev) => {
+        const next = applyDrillMasteryToExtras(prev, newlyMasteredIds, stillIncorrectIds);
+        saveStudyExtras(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const getOptionalAuthToken = useCallback(async () => {
+    return user ? user.getIdToken() : undefined;
+  }, [user]);
+
   const handleSignIn = async () => {
     setAuthError(null);
     setSyncNotice(null);
@@ -306,15 +354,40 @@ export default function App() {
     }
   };
 
-  const navItems: Array<{ id: AppTab; label: string; icon: React.ReactNode }> = [
-    { id: 'calendar', label: 'Calendar', icon: <CalendarDays className="w-5 h-5" /> },
-    { id: 'practice', label: 'Practice', icon: <BookOpenCheck className="w-5 h-5" /> },
-    { id: 'progress', label: 'Progress', icon: <BarChart3 className="w-5 h-5" /> },
-    { id: 'audit', label: 'Audit Log', icon: <FileCheck2 className="w-5 h-5" /> },
+  const navItems: Array<{
+    id: AppTab;
+    label: string;
+    mobileLabel: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: 'calendar',
+      label: 'Calendar',
+      mobileLabel: 'Calendar',
+      icon: <CalendarDays className="w-5 h-5" />,
+    },
+    {
+      id: 'practice',
+      label: 'Practice',
+      mobileLabel: 'Practice',
+      icon: <BookOpenCheck className="w-5 h-5" />,
+    },
+    {
+      id: 'progress',
+      label: 'Progress',
+      mobileLabel: 'Progress',
+      icon: <BarChart3 className="w-5 h-5" />,
+    },
+    {
+      id: 'mistakes',
+      label: 'Mistakes & Bookmarks',
+      mobileLabel: 'Mistakes',
+      icon: <BookmarkCheck className="w-5 h-5" />,
+    },
   ];
 
-  // Hide global mobile bottom tab bar during active practice so the quiz's own thumb bar owns the bottom 58px
-  const showMobileBottomNav = activeTab !== 'practice';
+  // Hide global mobile bottom tab bar during active practice or mistakes drill so the session thumb bar owns the bottom 58px
+  const showMobileBottomNav = activeTab !== 'practice' && !mistakesDrillActive;
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#23211E] flex flex-col">
@@ -420,7 +493,7 @@ export default function App() {
             bankSummary={bankSummary}
             progress={progress}
             onOpenDay={handleOpenDay}
-            onOpenAuditLog={() => setActiveTab('audit')}
+            onOpenAuditLog={() => setShowAboutBankModal(true)}
           />
         )}
 
@@ -443,6 +516,8 @@ export default function App() {
               onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
               onBackToCalendar={() => setActiveTab('calendar')}
               onOpenProgress={() => setActiveTab('progress')}
+              bookmarkedIds={studyExtras.bookmarkedIds}
+              onToggleBookmark={handleToggleBookmark}
             />
           )}
 
@@ -458,10 +533,34 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'audit' && (
-            <AuditLogView bankSummary={bankSummary} onOpenDay={handleOpenDay} />
+          {activeTab === 'mistakes' && (
+            <MistakesBookmarksView
+              attempts={attempts}
+              extras={studyExtras}
+              getAuthToken={getOptionalAuthToken}
+              onToggleBookmark={handleToggleBookmark}
+              onToggleMastered={handleToggleMastered}
+              onApplyDrillMastery={handleApplyDrillMastery}
+              onOpenDay={handleOpenDay}
+              onDrillModeChange={setMistakesDrillActive}
+            />
           )}
         </Suspense>
+
+        {/* Quiet Mobile About Bank / Audit Log Link */}
+        {showMobileBottomNav && (
+          <div className="md:hidden pt-4 pb-2 border-t border-[#E6E2DA] flex items-center justify-between gap-3 text-xs text-[#5E5952]">
+            <span>UPSC CAPF General Science</span>
+            <button
+              type="button"
+              onClick={() => setShowAboutBankModal(true)}
+              className="min-h-[36px] inline-flex items-center gap-1.5 font-medium text-[#23211E] hover:text-[#254D34] underline underline-offset-2 cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#254D34]" aria-hidden="true" />
+              <span>About Bank &amp; Audit Log</span>
+            </button>
+          </div>
+        )}
       </main>
 
       {/* Quiet Academic Footer (Desktop) */}
@@ -471,11 +570,33 @@ export default function App() {
             CAPF General Science — 50-Day PYQ Challenge · Strictly General Science (Physics,
             Chemistry, Biology, Physiology, Ecology &amp; Applied Science)
           </p>
-          <p className="font-mono tabular-nums">
-            Paper-I Marking: +2.00 correct · −0.67 incorrect · 0 unattempted
-          </p>
+          <div className="flex flex-wrap items-center gap-5">
+            <span className="font-mono tabular-nums">
+              Paper-I Marking: +2.00 correct · −0.67 incorrect · 0 unattempted
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowAboutBankModal(true)}
+              className="inline-flex items-center gap-1.5 font-medium text-[#23211E] hover:text-[#254D34] underline underline-offset-2 cursor-pointer whitespace-nowrap"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#254D34]" aria-hidden="true" />
+              <span>About Bank &amp; Audit Log</span>
+            </button>
+          </div>
         </div>
       </footer>
+
+      {/* Relocated Audit Log inside About Bank Modal */}
+      {showAboutBankModal && (
+        <Suspense fallback={null}>
+          <AboutBankModal
+            isOpen={showAboutBankModal}
+            bankSummary={bankSummary}
+            onClose={() => setShowAboutBankModal(false)}
+            onOpenDay={handleOpenDay}
+          />
+        </Suspense>
+      )}
 
       {/* Mobile Compact Bottom Tab Navigation (58px; total sticky 110px = 13% of 844px) */}
       {showMobileBottomNav && (
@@ -490,13 +611,14 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
+                aria-label={item.label}
                 aria-current={isActive ? 'page' : undefined}
                 className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                   isActive ? 'text-[#254D34] font-semibold' : 'text-[#5E5952]'
                 }`}
               >
                 {item.icon}
-                <span className="text-[10px] leading-none">{item.label}</span>
+                <span className="text-[10px] leading-none">{item.mobileLabel}</span>
               </button>
             );
           })}

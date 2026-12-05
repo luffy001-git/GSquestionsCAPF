@@ -14,26 +14,71 @@ export const DayParamSchema = z
   .regex(/^(?:[1-9]|[1-4]\d|50)$/, 'Day must be an integer between 1 and 50.')
   .transform((v) => Number(v));
 
+const QUESTION_ID_REGEX = /^[A-Z0-9-]{3,40}$/;
+
+function createAnswersMapSchema(maxKeys: number) {
+  return z
+    .unknown()
+    .refine(
+      (val): val is Record<string, unknown> =>
+        Boolean(val) &&
+        typeof val === 'object' &&
+        !Array.isArray(val) &&
+        Object.keys(val as Record<string, unknown>).length <= maxKeys &&
+        Object.keys(val as Record<string, unknown>).every((k) => QUESTION_ID_REGEX.test(k)),
+      'Invalid answers map.'
+    )
+    .pipe(
+      z.record(
+        z.string().regex(QUESTION_ID_REGEX, 'Invalid question identifier format.'),
+        z.enum(['A', 'B', 'C', 'D']).nullable()
+      )
+    );
+}
+
 export const GradePayloadSchema = z
   .object({
     day: z.number().int().min(1).max(50),
-    answers: z
+    answers: createAnswersMapSchema(25),
+  })
+  .strict();
+
+export const MistakesResolvePayloadSchema = z
+  .object({
+    attempts: z
+      .array(
+        z
+          .object({
+            day: z.number().int().min(1).max(50),
+            answers: createAnswersMapSchema(25),
+            submittedAt: z.string().min(4).max(40),
+          })
+          .strict()
+      )
+      .max(300),
+    bookmarkedIds: z.array(z.string().regex(QUESTION_ID_REGEX)).max(1000),
+    masteredMistakeIds: z.array(z.string().regex(QUESTION_ID_REGEX)).max(1000),
+    masteredAt: z
       .unknown()
+      .optional()
+      .default({})
       .refine(
         (val): val is Record<string, unknown> =>
           Boolean(val) &&
           typeof val === 'object' &&
           !Array.isArray(val) &&
-          Object.keys(val as Record<string, unknown>).length <= 25 &&
-          Object.keys(val as Record<string, unknown>).every((k) => /^[A-Z0-9-]{3,40}$/.test(k)),
-        'Invalid answers map.'
+          Object.keys(val as Record<string, unknown>).length <= 1000 &&
+          Object.keys(val as Record<string, unknown>).every((k) => QUESTION_ID_REGEX.test(k)),
+        'Invalid masteredAt map.'
       )
-      .pipe(
-        z.record(
-          z.string().regex(/^[A-Z0-9-]{3,40}$/, 'Invalid question identifier format.'),
-          z.enum(['A', 'B', 'C', 'D']).nullable()
-        )
-      ),
+      .pipe(z.record(z.string().regex(QUESTION_ID_REGEX), z.string().max(40))),
+  })
+  .strict();
+
+export const MistakesDrillGradePayloadSchema = z
+  .object({
+    questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).min(1).max(200),
+    answers: createAnswersMapSchema(200),
   })
   .strict();
 
@@ -198,7 +243,7 @@ export function createSecurityHeadersMiddleware(isProd = false) {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('X-DNS-Prefetch-Control', 'off');
 
-    if (req.path.startsWith('/api/quiz')) {
+    if (req.path.startsWith('/api/quiz') || req.path.startsWith('/api/mistakes')) {
       res.setHeader('Cache-Control', 'no-store');
     }
 

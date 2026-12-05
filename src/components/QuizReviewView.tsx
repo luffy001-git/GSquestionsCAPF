@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Bookmark,
+  BookmarkCheck,
   CheckCircle2,
   MinusCircle,
   RotateCcw,
@@ -21,6 +23,8 @@ interface QuizReviewViewProps {
   onRetake: () => void;
   onBackToCalendar: () => void;
   onOpenProgress: () => void;
+  bookmarkedIds?: string[];
+  onToggleBookmark?: (questionId: string) => void;
 }
 
 type ReviewFilter = 'all' | 'incorrect' | 'correct' | 'unanswered';
@@ -37,6 +41,8 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
   onRetake,
   onBackToCalendar,
   onOpenProgress,
+  bookmarkedIds = [],
+  onToggleBookmark,
 }) => {
   const [filter, setFilter] = useState<ReviewFilter>('all');
 
@@ -260,15 +266,46 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
                     {item.sourceYear ? ` (${item.sourceYear})` : ''}
                   </div>
 
-                  <div className={`inline-flex items-center gap-1.5 font-mono font-medium tabular-nums ${statusColor}`}>
-                    {item.isCorrect ? (
-                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                    ) : item.isUnanswered ? (
-                      <MinusCircle className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      <XCircle className="w-4 h-4" aria-hidden="true" />
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div
+                      className={`inline-flex items-center gap-1.5 font-mono font-medium tabular-nums ${statusColor}`}
+                    >
+                      {item.isCorrect ? (
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      ) : item.isUnanswered ? (
+                        <MinusCircle className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <XCircle className="w-4 h-4" aria-hidden="true" />
+                      )}
+                      <span>{statusLabel}</span>
+                    </div>
+
+                    {onToggleBookmark && (
+                      <button
+                        type="button"
+                        onClick={() => onToggleBookmark(item.questionId)}
+                        aria-pressed={bookmarkedIds.includes(item.questionId)}
+                        aria-label={
+                          bookmarkedIds.includes(item.questionId)
+                            ? `Remove bookmark for Question ${item.order}`
+                            : `Bookmark Question ${item.order}`
+                        }
+                        className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                          bookmarkedIds.includes(item.questionId)
+                            ? 'bg-[#F1EEF6] border-[#D7CFE6] text-[#4A3966]'
+                            : 'bg-[#FAF9F6] border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
+                        }`}
+                      >
+                        {bookmarkedIds.includes(item.questionId) ? (
+                          <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        <span>
+                          {bookmarkedIds.includes(item.questionId) ? 'Bookmarked' : 'Bookmark'}
+                        </span>
+                      </button>
                     )}
-                    <span>{statusLabel}</span>
                   </div>
                 </div>
 
