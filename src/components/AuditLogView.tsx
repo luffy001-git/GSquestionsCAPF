@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Search, ShieldCheck } from 'lucide-react';
+import { CheckCircle2, ShieldCheck } from 'lucide-react';
 import { fetchAuditLogRecords, type AuditLogRow } from '../lib/apiClient';
 import {
   ALLOWED_SUBJECTS,
@@ -24,7 +24,6 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenD
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
   const [subject, setSubject] = useState('');
   const [source, setSource] = useState('');
   const [dayFilter, setDayFilter] = useState('');
@@ -35,7 +34,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenD
     setError(null);
 
     fetchAuditLogRecords(
-      { subject, source, day: dayFilter, search },
+      { subject, source, day: dayFilter, search: '' },
       controller.signal
     )
       .then((rows) => {
@@ -51,7 +50,7 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenD
       });
 
     return () => controller.abort();
-  }, [subject, source, dayFilter, search]);
+  }, [subject, source, dayFilter]);
 
   const verifiedCount = bankSummary?.verifiedQuestionsCount ?? 200;
   const targetSlots = bankSummary?.totalTargetSlots ?? 1000;
@@ -134,29 +133,11 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenD
         </section>
       )}
 
-      {/* Search & Filters */}
+      {/* Filters */}
       <section
-        className="rounded-2xl bg-white border border-[#E6E2DA] p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"
+        className="rounded-2xl bg-white border border-[#E6E2DA] p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-3"
         aria-label="Filter verified question registry"
       >
-        <div className="relative">
-          <label htmlFor="audit-search" className="sr-only">
-            Search question ID, topic, or reference
-          </label>
-          <Search
-            className="w-4 h-4 text-[#878178] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            id="audit-search"
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search ID, topic, NCERT…"
-            className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-sm text-[#23211E] placeholder:text-[#878178] focus:outline-none focus:border-[#254D34]"
-          />
-        </div>
-
         <div>
           <label htmlFor="audit-subject" className="sr-only">
             Filter by subject
@@ -221,11 +202,10 @@ export const AuditLogView: React.FC<AuditLogViewProps> = ({ bankSummary, onOpenD
           <span className="font-mono tabular-nums">
             Showing {records.length} audited {records.length === 1 ? 'entry' : 'entries'}
           </span>
-          {(search || subject || source || dayFilter) && (
+          {(subject || source || dayFilter) && (
             <button
               type="button"
               onClick={() => {
-                setSearch('');
                 setSubject('');
                 setSource('');
                 setDayFilter('');

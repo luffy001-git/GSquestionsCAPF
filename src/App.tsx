@@ -315,9 +315,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => setActiveTab('calendar')}
-            className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[#23211E] whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-sans text-[22px] sm:text-[28px] font-extrabold tracking-wide leading-none text-[#23211E] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            CAPF Science 50
+            ӄռօաʍɛȶʀʏ
           </button>
 
           {/* Zone 2: 4 clean single-line text nav links (Desktop) */}
