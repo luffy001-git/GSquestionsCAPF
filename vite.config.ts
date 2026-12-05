@@ -12,6 +12,27 @@ function resolveBasePath(): string {
   return collapsed.endsWith('/') ? collapsed : `${collapsed}/`;
 }
 
+const rootDir = import.meta.dirname;
+
+function stripDisallowedDistArtifacts(dir: string): void {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name.toLowerCase() === 'aistudio') {
+        fs.rmSync(fullPath, { recursive: true, force: true });
+      } else {
+        stripDisallowedDistArtifacts(fullPath);
+        if (fs.existsSync(fullPath) && fs.readdirSync(fullPath).length === 0) {
+          fs.rmdirSync(fullPath);
+        }
+      }
+    } else if (/\.(md|txt|pem|key|p12|pfx)$/i.test(entry.name) || /^\.env($|\.)/i.test(entry.name)) {
+      fs.rmSync(fullPath, { force: true });
+    }
+  }
+}
+
 export default defineConfig(() => {
   return {
     base: resolveBasePath(),
@@ -20,7 +41,7 @@ export default defineConfig(() => {
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
+      // in production builds, and strips unreferenced internal prompt artifacts.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -28,18 +49,22 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(rootDir, 'dist');
+          const srcAssets = path.resolve(rootDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          stripDisallowedDistArtifacts(path.resolve(distDir, 'assets'));
         },
       },
     ],
+    build: {
+      chunkSizeWarningLimit: 650,
+    },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(rootDir, '.'),
       },
     },
     server: {

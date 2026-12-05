@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -43,9 +43,16 @@ import type {
   StoredQuizAttempt,
 } from './types/quiz';
 import { CalendarView } from './components/CalendarView';
-import { QuizSessionView } from './components/QuizSessionView';
-import { ProgressDashboard } from './components/ProgressDashboard';
-import { AuditLogView } from './components/AuditLogView';
+
+const QuizSessionView = lazy(() =>
+  import('./components/QuizSessionView').then((m) => ({ default: m.QuizSessionView }))
+);
+const ProgressDashboard = lazy(() =>
+  import('./components/ProgressDashboard').then((m) => ({ default: m.ProgressDashboard }))
+);
+const AuditLogView = lazy(() =>
+  import('./components/AuditLogView').then((m) => ({ default: m.AuditLogView }))
+);
 
 type AppTab = 'calendar' | 'practice' | 'progress' | 'audit';
 
@@ -417,38 +424,44 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'practice' && (
-          <QuizSessionView
-            day={activeDay}
-            blueprint={activeBlueprint}
-            questions={sessionQuestions}
-            loading={sessionLoading}
-            error={sessionError}
-            draft={drafts[activeDay] ?? null}
-            dayAttempts={activeDayAttempts}
-            onSaveDraft={handleSaveDraft}
-            onSubmitQuiz={handleSubmitQuiz}
-            onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
-            onBackToCalendar={() => setActiveTab('calendar')}
-            onOpenProgress={() => setActiveTab('progress')}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="py-16 text-center text-sm text-[#5E5952]">Loading study workspace…</div>
+          }
+        >
+          {activeTab === 'practice' && (
+            <QuizSessionView
+              day={activeDay}
+              blueprint={activeBlueprint}
+              questions={sessionQuestions}
+              loading={sessionLoading}
+              error={sessionError}
+              draft={drafts[activeDay] ?? null}
+              dayAttempts={activeDayAttempts}
+              onSaveDraft={handleSaveDraft}
+              onSubmitQuiz={handleSubmitQuiz}
+              onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
+              onBackToCalendar={() => setActiveTab('calendar')}
+              onOpenProgress={() => setActiveTab('progress')}
+            />
+          )}
 
-        {activeTab === 'progress' && (
-          <ProgressDashboard
-            progress={progress}
-            attempts={attempts}
-            onOpenDay={handleOpenDay}
-            onReviewAttempt={(att) => {
-              setActiveDay(att.day);
-              setActiveTab('practice');
-            }}
-          />
-        )}
+          {activeTab === 'progress' && (
+            <ProgressDashboard
+              progress={progress}
+              attempts={attempts}
+              onOpenDay={handleOpenDay}
+              onReviewAttempt={(att) => {
+                setActiveDay(att.day);
+                setActiveTab('practice');
+              }}
+            />
+          )}
 
-        {activeTab === 'audit' && (
-          <AuditLogView bankSummary={bankSummary} onOpenDay={handleOpenDay} />
-        )}
+          {activeTab === 'audit' && (
+            <AuditLogView bankSummary={bankSummary} onOpenDay={handleOpenDay} />
+          )}
+        </Suspense>
       </main>
 
       {/* Quiet Academic Footer (Desktop) */}

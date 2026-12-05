@@ -12,3 +12,4 @@ coverage/
 *service-account*.json
 *serviceAccount*.json
 .playwright-cli/
+public/assets/aistudio/
