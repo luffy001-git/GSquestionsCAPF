@@ -29,12 +29,105 @@ interface LocalStudyPayload {
 export function loadLocalStudyData(): LocalStudyPayload {
   try {
     const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return { drafts: {}, attempts: [] };
+    if (!raw || raw.length > 512_000) return { drafts: {}, attempts: [] };
     const parsed = JSON.parse(raw) as Partial<LocalStudyPayload>;
-    return {
-      drafts: parsed.drafts && typeof parsed.drafts === 'object' ? parsed.drafts : {},
-      attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
-    };
+
+    const cleanDrafts: Record<number, DailySessionDraft> = {};
+    if (parsed.drafts && typeof parsed.drafts === 'object' && !Array.isArray(parsed.drafts)) {
+      for (const [key, val] of Object.entries(parsed.drafts)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+        const dayNum = Number(key);
+        if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 50) continue;
+        if (!val || typeof val !== 'object') continue;
+        const candidate = val as Partial<DailySessionDraft>;
+        cleanDrafts[dayNum] = {
+          day: dayNum,
+          answers:
+            candidate.answers && typeof candidate.answers === 'object'
+              ? sanitizeAnswersMap(candidate.answers)
+              : {},
+          currentIndex:
+            typeof candidate.currentIndex === 'number' && Number.isFinite(candidate.currentIndex)
+              ? Math.max(0, Math.min(19, Math.trunc(candidate.currentIndex)))
+              : 0,
+          startedAt:
+            typeof candidate.startedAt === 'string'
+              ? candidate.startedAt.slice(0, 40)
+              : new Date().toISOString(),
+          updatedAt:
+            typeof candidate.updatedAt === 'string'
+              ? candidate.updatedAt.slice(0, 40)
+              : new Date().toISOString(),
+        };
+      }
+    }
+
+    const cleanAttempts: StoredQuizAttempt[] = [];
+    if (Array.isArray(parsed.attempts)) {
+      for (const item of parsed.attempts.slice(0, 500)) {
+        if (!item || typeof item !== 'object') continue;
+        const att = item as Partial<StoredQuizAttempt>;
+        if (typeof att.day !== 'number' || !Number.isInteger(att.day) || att.day < 1 || att.day > 50) {
+          continue;
+        }
+        if (typeof att.score !== 'number' || !Number.isFinite(att.score) || att.score < -20 || att.score > 40) {
+          continue;
+        }
+        cleanAttempts.push({
+          id:
+            typeof att.id === 'string'
+              ? att.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120)
+              : `att-d${att.day}-${cleanAttempts.length + 1}`,
+          userId: typeof att.userId === 'string' ? att.userId.slice(0, 128) : 'local-learner',
+          day: att.day,
+          attemptNumber:
+            typeof att.attemptNumber === 'number' && att.attemptNumber >= 1
+              ? Math.min(500, Math.trunc(att.attemptNumber))
+              : 1,
+          totalQuestions:
+            typeof att.totalQuestions === 'number' && att.totalQuestions >= 1 && att.totalQuestions <= 20
+              ? Math.trunc(att.totalQuestions)
+              : 20,
+          attemptedCount:
+            typeof att.attemptedCount === 'number' && att.attemptedCount >= 0 && att.attemptedCount <= 20
+              ? Math.trunc(att.attemptedCount)
+              : 0,
+          correctCount:
+            typeof att.correctCount === 'number' && att.correctCount >= 0 && att.correctCount <= 20
+              ? Math.trunc(att.correctCount)
+              : 0,
+          incorrectCount:
+            typeof att.incorrectCount === 'number' && att.incorrectCount >= 0 && att.incorrectCount <= 20
+              ? Math.trunc(att.incorrectCount)
+              : 0,
+          unansweredCount:
+            typeof att.unansweredCount === 'number' && att.unansweredCount >= 0 && att.unansweredCount <= 20
+              ? Math.trunc(att.unansweredCount)
+              : 0,
+          score: att.score,
+          maxScore:
+            typeof att.maxScore === 'number' && att.maxScore >= 1 && att.maxScore <= 40
+              ? att.maxScore
+              : 40,
+          accuracyPct:
+            typeof att.accuracyPct === 'number' && att.accuracyPct >= 0 && att.accuracyPct <= 100
+              ? att.accuracyPct
+              : 0,
+          answers:
+            att.answers && typeof att.answers === 'object' ? sanitizeAnswersMap(att.answers) : {},
+          subjectBreakdown: Array.isArray(att.subjectBreakdown)
+            ? att.subjectBreakdown.slice(0, 10)
+            : [],
+          topicBreakdown: Array.isArray(att.topicBreakdown) ? att.topicBreakdown.slice(0, 25) : [],
+          submittedAt:
+            typeof att.submittedAt === 'string'
+              ? att.submittedAt.slice(0, 40)
+              : new Date().toISOString(),
+        });
+      }
+    }
+
+    return { drafts: cleanDrafts, attempts: cleanAttempts };
   } catch {
     return { drafts: {}, attempts: [] };
   }

@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  AuditLogQuerySchema,
+  DayParamSchema,
+  GradePayloadSchema,
+  SlidingWindowRateLimiter,
+  isOriginAllowed,
+  parseAllowedOrigins,
+} from './serverSecurity';
+
+test('parseAllowedOrigins and isOriginAllowed restrict cross-origin requests strictly', () => {
+  const allowed = parseAllowedOrigins({
+    allowedOriginsEnv: 'https://capf.example.com, https://study.example.org/extra',
+    appUrlEnv: 'https://app.run.app',
+    isProd: true,
+  });
+
+  assert.equal(isOriginAllowed('https://capf.example.com', 'api.internal', allowed), true);
+  assert.equal(isOriginAllowed('https://study.example.org', 'api.internal', allowed), true);
+  assert.equal(isOriginAllowed('https://app.run.app', 'api.internal', allowed), true);
+  // Same-host origin is allowed
+  assert.equal(isOriginAllowed('https://api.internal', 'api.internal', allowed), true);
+
+  // Untrusted origins & malformed schemes are rejected
+  assert.equal(isOriginAllowed('https://evil.attacker.com', 'api.internal', allowed), false);
+  assert.equal(isOriginAllowed('http://localhost:3000', 'api.internal', allowed), false);
+  assert.equal(isOriginAllowed('javascript:alert(1)', 'api.internal', allowed), false);
+  assert.equal(isOriginAllowed('null', 'api.internal', allowed), false);
+});
+
+test('SlidingWindowRateLimiter enforces limits, resets after window, and caps memory', () => {
+  let fakeNow = 1000;
+  const limiter = new SlidingWindowRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 3,
+    maxEntries: 5,
+    now: () => fakeNow,
+  });
+
+  assert.equal(limiter.check('grade:1.2.3.4').allowed, true);
+  assert.equal(limiter.check('grade:1.2.3.4').allowed, true);
+  assert.equal(limiter.check('grade:1.2.3.4').allowed, true);
+  const blocked = limiter.check('grade:1.2.3.4');
+  assert.equal(blocked.allowed, false);
+  assert.equal(blocked.remaining, 0);
+
+  // Different IP is unaffected
+  assert.equal(limiter.check('grade:5.6.7.8').allowed, true);
+
+  // Window expiration restores access
+  fakeNow += 61_000;
+  assert.equal(limiter.check('grade:1.2.3.4').allowed, true);
+});
+
+test('Strict Zod schemas reject unexpected fields, oversized queries, and invalid allowlist values', () => {
+  assert.equal(DayParamSchema.safeParse('1').success, true);
+  assert.equal(DayParamSchema.safeParse('50').success, true);
+  assert.equal(DayParamSchema.safeParse('0').success, false);
+  assert.equal(DayParamSchema.safeParse('51').success, false);
+  assert.equal(DayParamSchema.safeParse('1.5').success, false);
+  assert.equal(DayParamSchema.safeParse('../etc').success, false);
+
+  // Grade payload rejects extra fields (.strict()) and invalid question IDs
+  assert.equal(
+    GradePayloadSchema.safeParse({
+      day: 1,
+      answers: { 'CAPF-D01-Q01': 'B' },
+    }).success,
+    true
+  );
+  assert.equal(
+    GradePayloadSchema.safeParse({
+      day: 1,
+      answers: { 'CAPF-D01-Q01': 'B' },
+      isAdmin: true,
+    }).success,
+    false
+  );
+  assert.equal(
+    GradePayloadSchema.safeParse({
+      day: 1,
+      answers: JSON.parse('{"__proto__":"A"}'),
+    }).success,
+    false
+  );
+
+  // Audit log query rejects unallowlisted subjects/sources and overly long search strings
+  assert.equal(
+    AuditLogQuerySchema.safeParse({
+      subject: 'Physics',
+      source: 'Exact PYQ',
+      day: '3',
+    }).success,
+    true
+  );
+  assert.equal(
+    AuditLogQuerySchema.safeParse({
+      subject: 'Polity',
+    }).success,
+    false
+  );
+  assert.equal(
+    AuditLogQuerySchema.safeParse({
+      source: 'Unverified Rumor',
+    }).success,
+    false
+  );
+  assert.equal(
+    AuditLogQuerySchema.safeParse({
+      q: 'a'.repeat(81),
+    }).success,
+    false
+  );
+});

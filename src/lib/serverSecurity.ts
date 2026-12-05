@@ -1,0 +1,337 @@
+import type { NextFunction, Request, Response } from 'express';
+import { z } from 'zod';
+import { ALLOWED_SUBJECTS, type SourceClassification } from '../types/quiz';
+
+export const ALLOWED_SOURCE_CLASSIFICATIONS: readonly SourceClassification[] = [
+  'Exact PYQ',
+  'PYQ-based variation',
+  'Frequently tested concept',
+  'Supplementary practice',
+] as const;
+
+export const DayParamSchema = z
+  .string()
+  .regex(/^(?:[1-9]|[1-4]\d|50)$/, 'Day must be an integer between 1 and 50.')
+  .transform((v) => Number(v));
+
+export const GradePayloadSchema = z
+  .object({
+    day: z.number().int().min(1).max(50),
+    answers: z
+      .unknown()
+      .refine(
+        (val): val is Record<string, unknown> =>
+          Boolean(val) &&
+          typeof val === 'object' &&
+          !Array.isArray(val) &&
+          Object.keys(val as Record<string, unknown>).length <= 25 &&
+          Object.keys(val as Record<string, unknown>).every((k) => /^[A-Z0-9-]{3,40}$/.test(k)),
+        'Invalid answers map.'
+      )
+      .pipe(
+        z.record(
+          z.string().regex(/^[A-Z0-9-]{3,40}$/, 'Invalid question identifier format.'),
+          z.enum(['A', 'B', 'C', 'D']).nullable()
+        )
+      ),
+  })
+  .strict();
+
+export const AuditLogQuerySchema = z
+  .object({
+    subject: z
+      .string()
+      .trim()
+      .max(60)
+      .refine(
+        (v) => v === '' || (ALLOWED_SUBJECTS as readonly string[]).includes(v),
+        'Invalid subject filter.'
+      )
+      .optional()
+      .default(''),
+    source: z
+      .string()
+      .trim()
+      .max(60)
+      .refine(
+        (v) => v === '' || (ALLOWED_SOURCE_CLASSIFICATIONS as readonly string[]).includes(v),
+        'Invalid source classification filter.'
+      )
+      .optional()
+      .default(''),
+    day: z
+      .string()
+      .trim()
+      .refine((v) => v === '' || /^(?:[1-9]|[1-4]\d|50)$/.test(v), 'Invalid day filter.')
+      .optional()
+      .default(''),
+    q: z.string().trim().max(80, 'Search query too long.').optional().default(''),
+  })
+  .strict();
+
+export function parseAllowedOrigins(options: {
+  allowedOriginsEnv?: string;
+  appUrlEnv?: string;
+  isProd: boolean;
+}): Set<string> {
+  const origins = new Set<string>();
+
+  const addOrigin = (raw: string | undefined) => {
+    if (!raw) return;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed origin strings
+    }
+  };
+
+  if (options.allowedOriginsEnv) {
+    for (const entry of options.allowedOriginsEnv.split(',')) {
+      addOrigin(entry);
+    }
+  }
+  addOrigin(options.appUrlEnv);
+
+  if (!options.isProd) {
+    origins.add('http://localhost:3000');
+    origins.add('http://127.0.0.1:3000');
+  }
+
+  return origins;
+}
+
+export function isOriginAllowed(
+  originHeader: string | undefined,
+  reqHost: string | undefined,
+  allowedOrigins: Set<string>
+): boolean {
+  if (!originHeader) {
+    // Non-CORS same-origin GETs or server/CLI requests have no Origin header
+    return true;
+  }
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(originHeader);
+  } catch {
+    return false;
+  }
+
+  if (parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') {
+    return false;
+  }
+
+  if (allowedOrigins.has(parsedOrigin.origin)) {
+    return true;
+  }
+
+  // Allow exact same-host origin (handles Cloud Run / AI Studio dynamic hostnames safely)
+  if (reqHost && parsedOrigin.host.toLowerCase() === reqHost.toLowerCase()) {
+    return true;
+  }
+
+  return false;
+}
+
+export function createCorsMiddleware(allowedOrigins: Set<string>) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    const forwardedHost =
+      typeof req.headers['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host'].split(',')[0].trim()
+        : undefined;
+    const host = forwardedHost || req.headers.host;
+
+    res.setHeader('Vary', 'Origin');
+
+    if (origin) {
+      if (!isOriginAllowed(origin, host, allowedOrigins)) {
+        res.status(403).json({ error: 'Cross-origin request denied.' });
+        return;
+      }
+
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.setHeader('Access-Control-Max-Age', '600');
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+
+    next();
+  };
+}
+
+export function createSecurityHeadersMiddleware() {
+  return (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+
+    if (req.path.startsWith('/api/quiz')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+
+    next();
+  };
+}
+
+export interface RateLimiterOptions {
+  windowMs: number;
+  maxRequests: number;
+  maxEntries?: number;
+  now?: () => number;
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+export class SlidingWindowRateLimiter {
+  private readonly buckets = new Map<string, RateBucket>();
+  private readonly windowMs: number;
+  private readonly maxRequests: number;
+  private readonly maxEntries: number;
+  private readonly now: () => number;
+
+  constructor(options: RateLimiterOptions) {
+    this.windowMs = options.windowMs;
+    this.maxRequests = options.maxRequests;
+    this.maxEntries = options.maxEntries ?? 5000;
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  check(key: string): { allowed: boolean; remaining: number; resetSeconds: number } {
+    const currentTime = this.now();
+    const existing = this.buckets.get(key);
+
+    if (!existing || currentTime >= existing.resetAt) {
+      if (this.buckets.size >= this.maxEntries) {
+        this.pruneExpired(currentTime);
+        if (this.buckets.size >= this.maxEntries) {
+          const oldestKey = this.buckets.keys().next().value;
+          if (oldestKey !== undefined) {
+            this.buckets.delete(oldestKey);
+          }
+        }
+      }
+
+      const resetAt = currentTime + this.windowMs;
+      this.buckets.set(key, { count: 1, resetAt });
+      return {
+        allowed: true,
+        remaining: Math.max(0, this.maxRequests - 1),
+        resetSeconds: Math.ceil(this.windowMs / 1000),
+      };
+    }
+
+    if (existing.count >= this.maxRequests) {
+      return {
+        allowed: false,
+        remaining: 0,
+        resetSeconds: Math.max(1, Math.ceil((existing.resetAt - currentTime) / 1000)),
+      };
+    }
+
+    existing.count += 1;
+    return {
+      allowed: true,
+      remaining: Math.max(0, this.maxRequests - existing.count),
+      resetSeconds: Math.max(1, Math.ceil((existing.resetAt - currentTime) / 1000)),
+    };
+  }
+
+  private pruneExpired(currentTime: number): void {
+    for (const [k, v] of this.buckets.entries()) {
+      if (currentTime >= v.resetAt) {
+        this.buckets.delete(k);
+      }
+    }
+  }
+}
+
+export function extractClientKey(req: Request, scope: string): string {
+  const forwardedFor = req.headers['x-forwarded-for'];
+  const ip =
+    typeof forwardedFor === 'string' && forwardedFor.trim()
+      ? forwardedFor.split(',')[0].trim()
+      : req.ip || req.socket?.remoteAddress || 'unknown';
+  return `${scope}:${ip.slice(0, 64)}`;
+}
+
+export function createRateLimitMiddleware(limiter: SlidingWindowRateLimiter, scope: string) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'OPTIONS') {
+      next();
+      return;
+    }
+
+    const key = extractClientKey(req, scope);
+    const result = limiter.check(key);
+
+    res.setHeader('RateLimit-Remaining', String(result.remaining));
+    res.setHeader('RateLimit-Reset', String(result.resetSeconds));
+
+    if (!result.allowed) {
+      res.setHeader('Retry-After', String(result.resetSeconds));
+      res.status(429).json({
+        error: 'Too many requests. Please wait briefly before trying again.',
+      });
+      return;
+    }
+
+    next();
+  };
+}
+
+export function requireJsonContentType(req: Request, res: Response, next: NextFunction): void {
+  if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
+    const contentType = req.headers['content-type'] || '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      res.status(415).json({ error: 'Content-Type must be application/json.' });
+      return;
+    }
+  }
+  next();
+}
+
+export function safeApiErrorHandler(
+  err: unknown,
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+
+  const candidate = err as { type?: string; status?: number; statusCode?: number } | null;
+
+  if (candidate?.type === 'entity.too.large' || candidate?.status === 413) {
+    res.status(413).json({ error: 'Request payload exceeds the maximum allowed size.' });
+    return;
+  }
+
+  if (
+    err instanceof SyntaxError &&
+    (candidate?.status === 400 || candidate?.statusCode === 400 || 'body' in err)
+  ) {
+    res.status(400).json({ error: 'Malformed JSON request body.' });
+    return;
+  }
+
+  // Never leak stack traces, file paths, or environment values to callers
+  console.error('Unhandled API error:', candidate?.type || (err instanceof Error ? err.name : 'UnknownError'));
+  res.status(500).json({ error: 'An internal server error occurred.' });
+}

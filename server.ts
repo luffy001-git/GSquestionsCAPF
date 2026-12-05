@@ -2,7 +2,6 @@ import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { z } from 'zod';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import firebaseConfig from './firebase-applet-config.json';
@@ -13,36 +12,43 @@ import {
   getQuestionsForDay,
 } from './src/data/questions/index';
 import { gradeSession, stripQuestionForClient } from './src/lib/scoring';
-import { ALLOWED_SUBJECTS, type OptionKey, type ScienceSubject } from './src/types/quiz';
+import {
+  AuditLogQuerySchema,
+  DayParamSchema,
+  GradePayloadSchema,
+  SlidingWindowRateLimiter,
+  createCorsMiddleware,
+  createRateLimitMiddleware,
+  createSecurityHeadersMiddleware,
+  parseAllowedOrigins,
+  requireJsonContentType,
+  safeApiErrorHandler,
+} from './src/lib/serverSecurity';
+import type { OptionKey, QuestionRecord } from './src/types/quiz';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Prefer explicit server env var for Firebase project ID; never read browser API keys server-side
+const firebaseProjectId =
+  process.env.FIREBASE_PROJECT_ID?.trim() || firebaseConfig?.projectId || '';
+
 // Initialize Firebase Admin strictly for verifyIdToken(token) — requires no IAM roles
-if (
-  firebaseConfig?.projectId &&
-  firebaseConfig.projectId !== 'remixed-project-id' &&
-  !getApps().length
-) {
-  initializeApp({ projectId: firebaseConfig.projectId });
+if (firebaseProjectId && firebaseProjectId !== 'remixed-project-id' && !getApps().length) {
+  initializeApp({ projectId: firebaseProjectId });
 }
 
 const adminAuth = getApps().length ? getAuth(getApp()) : null;
 
-const GradePayloadSchema = z.object({
-  day: z.number().int().min(1).max(50),
-  answers: z
-    .record(z.string().max(40), z.enum(['A', 'B', 'C', 'D']).nullable())
-    .refine((obj) => Object.keys(obj).length <= 25, 'Too many answer entries'),
-});
-
-async function verifyOptionalBearerToken(req: Request): Promise<{ uid: string | null; invalid: boolean }> {
+async function verifyOptionalBearerToken(
+  req: Request
+): Promise<{ uid: string | null; invalid: boolean }> {
   const header = req.headers.authorization;
   if (!header) return { uid: null, invalid: false };
   if (!header.startsWith('Bearer ')) return { uid: null, invalid: true };
 
   const token = header.slice('Bearer '.length).trim();
-  if (!token || !adminAuth) return { uid: null, invalid: true };
+  if (!token || token.length > 4096 || !adminAuth) return { uid: null, invalid: true };
 
   try {
     const decoded = await adminAuth.verifyIdToken(token);
@@ -52,12 +58,50 @@ async function verifyOptionalBearerToken(req: Request): Promise<{ uid: string | 
   }
 }
 
+function sanitizeAnswersForQuestions(
+  questions: QuestionRecord[],
+  answers: Record<string, OptionKey | null>
+): Record<string, OptionKey | null> {
+  const sanitized: Record<string, OptionKey | null> = {};
+  for (const q of questions) {
+    const val = Object.prototype.hasOwnProperty.call(answers, q.id) ? answers[q.id] : null;
+    sanitized[q.id] = val === 'A' || val === 'B' || val === 'C' || val === 'D' ? val : null;
+  }
+  return sanitized;
+}
+
 async function createServer() {
   const app = express();
   const isProd = process.env.NODE_ENV === 'production';
 
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  app.set('trust proxy', 1);
+
+  // Security headers across all responses
+  app.use(createSecurityHeadersMiddleware());
+
+  // Strict trusted-origin CORS & rate limiting on /api routes
+  const allowedOrigins = parseAllowedOrigins({
+    allowedOriginsEnv: process.env.ALLOWED_ORIGINS,
+    appUrlEnv: process.env.APP_URL,
+    isProd,
+  });
+
+  const windowMs = Math.max(10_000, Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000);
+  const readMax = Math.max(10, Number(process.env.RATE_LIMIT_MAX_REQUESTS) || 60);
+  const readRateLimiter = new SlidingWindowRateLimiter({
+    windowMs,
+    maxRequests: readMax,
+  });
+  const quizWriteRateLimiter = new SlidingWindowRateLimiter({
+    windowMs,
+    maxRequests: Math.min(20, readMax),
+  });
+
+  app.use('/api', createCorsMiddleware(allowedOrigins));
+  app.use('/api', createRateLimitMiddleware(readRateLimiter, 'api-read'));
+  app.use('/api', requireJsonContentType);
+  app.use('/api', express.json({ limit: '16kb', strict: true }));
 
   // 1. Bank Summary & Marking Scheme
   app.get('/api/bank/summary', (_req: Request, res: Response) => {
@@ -79,11 +123,12 @@ async function createServer() {
 
   // 3. Specific Daily Session (stripped of correctOption & explanation)
   app.get('/api/sessions/:day', (req: Request, res: Response) => {
-    const dayNum = Number(req.params.day);
-    if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 50) {
+    const parsedDay = DayParamSchema.safeParse(req.params.day);
+    if (!parsedDay.success) {
       return res.status(400).json({ error: 'Day must be an integer between 1 and 50.' });
     }
 
+    const dayNum = parsedDay.data;
     const blueprints = getFiftyDayBlueprints();
     const blueprint = blueprints[dayNum - 1];
     const questions = getQuestionsForDay(dayNum);
@@ -104,109 +149,120 @@ async function createServer() {
   });
 
   // 4. Server-Side Quiz Grading (Official UPSC CAPF Paper-I Marking Scheme)
-  app.post('/api/quiz/grade', async (req: Request, res: Response) => {
-    const authResult = await verifyOptionalBearerToken(req);
-    if (authResult.invalid) {
-      return res.status(401).json({ error: 'Invalid authentication token.' });
-    }
+  app.post(
+    '/api/quiz/grade',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'quiz-grade'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
 
-    const parsed = GradePayloadSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        error: 'Invalid quiz submission payload.',
-        details: parsed.error.issues.map((i) => i.message),
+      const parsed = GradePayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid quiz submission payload.' });
+      }
+
+      const { day, answers } = parsed.data;
+      const questions = getQuestionsForDay(day);
+      if (questions.length !== 20) {
+        return res.status(404).json({
+          error: `Day ${day} is currently pending source verification and cannot be graded yet.`,
+        });
+      }
+
+      const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
+      const graded = gradeSession(questions, sanitizedAnswers);
+      return res.json({
+        verifiedByServer: true,
+        authenticatedUid: authResult.uid,
+        result: graded,
       });
     }
-
-    const { day, answers } = parsed.data;
-    const questions = getQuestionsForDay(day);
-    if (questions.length !== 20) {
-      return res.status(404).json({
-        error: `Day ${day} is currently pending source verification and cannot be graded yet.`,
-      });
-    }
-
-    const validQuestionIds = new Set(questions.map((q) => q.id));
-    const sanitizedAnswers: Record<string, OptionKey | null> = {};
-    for (const qId of validQuestionIds) {
-      sanitizedAnswers[qId] = answers[qId] ?? null;
-    }
-
-    const graded = gradeSession(questions, sanitizedAnswers);
-    return res.json({
-      verifiedByServer: true,
-      authenticatedUid: authResult.uid,
-      result: graded,
-    });
-  });
+  );
 
   // 5. Server-Side Historical Attempt Review (rehydrates explanations & NCERT references)
-  app.post('/api/quiz/review', async (req: Request, res: Response) => {
-    const authResult = await verifyOptionalBearerToken(req);
-    if (authResult.invalid) {
-      return res.status(401).json({ error: 'Invalid authentication token.' });
+  app.post(
+    '/api/quiz/review',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'quiz-review'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+
+      const parsed = GradePayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid review request payload.' });
+      }
+
+      const { day, answers } = parsed.data;
+      const questions = getQuestionsForDay(day);
+      if (questions.length !== 20) {
+        return res.status(404).json({ error: `Day ${day} questions are not yet verified.` });
+      }
+
+      const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
+      const graded = gradeSession(questions, sanitizedAnswers);
+      return res.json({ result: graded });
     }
+  );
 
-    const parsed = GradePayloadSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: 'Invalid review request payload.' });
-    }
-
-    const { day, answers } = parsed.data;
-    const questions = getQuestionsForDay(day);
-    if (questions.length !== 20) {
-      return res.status(404).json({ error: `Day ${day} questions are not yet verified.` });
-    }
-
-    const graded = gradeSession(questions, answers);
-    return res.json({ result: graded });
-  });
-
-  // 6. Transparent Source & Audit Pipeline Registry (no answer-key leakage)
+  // 6. Transparent Source & Audit Pipeline Registry (strict allowlists, no answer-key leakage)
   app.get('/api/audit/log', (req: Request, res: Response) => {
-    const subjectParam = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
-    const sourceParam = typeof req.query.source === 'string' ? req.query.source.trim() : '';
-    const dayParam = typeof req.query.day === 'string' ? Number(req.query.day) : null;
-    const searchParam = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const parsedQuery = AuditLogQuerySchema.safeParse({
+      subject: typeof req.query.subject === 'string' ? req.query.subject : '',
+      source: typeof req.query.source === 'string' ? req.query.source : '',
+      day: typeof req.query.day === 'string' ? req.query.day : '',
+      q: typeof req.query.q === 'string' ? req.query.q : '',
+    });
+
+    if (!parsedQuery.success) {
+      return res.status(400).json({ error: 'Invalid audit filter parameters.' });
+    }
+
+    const { subject, source, day, q: searchRaw } = parsedQuery.data;
+    const searchParam = searchRaw.toLowerCase();
+    const dayNum = day ? Number(day) : null;
 
     let filtered = ALL_VERIFIED_QUESTIONS;
 
-    if (subjectParam && ALLOWED_SUBJECTS.includes(subjectParam as ScienceSubject)) {
-      filtered = filtered.filter((q) => q.subject === subjectParam);
+    if (subject) {
+      filtered = filtered.filter((item) => item.subject === subject);
     }
 
-    if (sourceParam) {
-      filtered = filtered.filter((q) => q.sourceClassification === sourceParam);
+    if (source) {
+      filtered = filtered.filter((item) => item.sourceClassification === source);
     }
 
-    if (dayParam && Number.isInteger(dayParam) && dayParam >= 1 && dayParam <= 50) {
-      filtered = filtered.filter((q) => q.day === dayParam);
+    if (dayNum !== null) {
+      filtered = filtered.filter((item) => item.day === dayNum);
     }
 
     if (searchParam) {
       filtered = filtered.filter(
-        (q) =>
-          q.id.toLowerCase().includes(searchParam) ||
-          q.topic.toLowerCase().includes(searchParam) ||
-          q.sourceReference.toLowerCase().includes(searchParam) ||
-          q.audit.referenceText.toLowerCase().includes(searchParam) ||
-          q.stem.toLowerCase().includes(searchParam)
+        (item) =>
+          item.id.toLowerCase().includes(searchParam) ||
+          item.topic.toLowerCase().includes(searchParam) ||
+          item.sourceReference.toLowerCase().includes(searchParam) ||
+          item.audit.referenceText.toLowerCase().includes(searchParam) ||
+          item.stem.toLowerCase().includes(searchParam)
       );
     }
 
-    const records = filtered.map((q) => ({
-      id: q.id,
-      day: q.day,
-      order: q.order,
-      subject: q.subject,
-      topic: q.topic,
-      difficulty: q.difficulty,
-      sourceClassification: q.sourceClassification,
-      sourceYear: q.sourceYear,
-      sourceReference: q.sourceReference,
-      verificationStatus: q.verificationStatus,
-      stemPreview: q.stem.length > 130 ? `${q.stem.slice(0, 127)}...` : q.stem,
-      audit: q.audit,
+    const records = filtered.map((item) => ({
+      id: item.id,
+      day: item.day,
+      order: item.order,
+      subject: item.subject,
+      topic: item.topic,
+      difficulty: item.difficulty,
+      sourceClassification: item.sourceClassification,
+      sourceYear: item.sourceYear,
+      sourceReference: item.sourceReference,
+      verificationStatus: item.verificationStatus,
+      stemPreview: item.stem.length > 130 ? `${item.stem.slice(0, 127)}...` : item.stem,
+      audit: item.audit,
     }));
 
     return res.json({
@@ -220,6 +276,9 @@ async function createServer() {
   app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API route not found.' });
   });
+
+  // Centralized safe error handler for all API errors (never leaks stack traces or paths)
+  app.use('/api', safeApiErrorHandler);
 
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');
@@ -242,7 +301,7 @@ async function createServer() {
   });
 }
 
-createServer().catch((err) => {
-  console.error('Failed to start server:', err);
+createServer().catch(() => {
+  console.error('Failed to start server.');
   process.exit(1);
 });
