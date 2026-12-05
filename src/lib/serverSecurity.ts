@@ -170,8 +170,29 @@ export function createCorsMiddleware(allowedOrigins: Set<string>) {
   };
 }
 
-export function createSecurityHeadersMiddleware() {
+export function createSecurityHeadersMiddleware(isProd = false) {
+  const scriptSrc = isProd
+    ? "script-src 'self' https://apis.google.com"
+    : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com";
+  const connectSrc = isProd
+    ? "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com"
+    : "connect-src 'self' ws://localhost:* ws://127.0.0.1:* https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com";
+
+  const cspDirectives = [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "object-src 'none'",
+    "form-action 'self'",
+    scriptSrc,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: https://*.googleusercontent.com",
+    connectSrc,
+    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+  ].join('; ');
+
   return (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Content-Security-Policy', cspDirectives);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
@@ -179,6 +200,32 @@ export function createSecurityHeadersMiddleware() {
 
     if (req.path.startsWith('/api/quiz')) {
       res.setHeader('Cache-Control', 'no-store');
+    }
+
+    next();
+  };
+}
+
+const BLOCKED_BOT_UA_PATTERN =
+  /\b(sqlmap|nikto|nmap|masscan|zgrab|gobuster|dirbuster|wfuzz|acunetix|nessus|nuclei|wpscan)\b/i;
+
+export function createBasicBotProtectionMiddleware() {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ua = req.headers['user-agent'];
+    if (typeof ua === 'string' && BLOCKED_BOT_UA_PATTERN.test(ua)) {
+      res.status(403).json({ error: 'Automated scanning traffic is not permitted.' });
+      return;
+    }
+
+    // Reject cross-site state-changing browser requests unless already explicitly validated via CORS
+    const secFetchSite = req.headers['sec-fetch-site'];
+    if (
+      (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') &&
+      secFetchSite === 'cross-site' &&
+      !req.headers.origin
+    ) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
     }
 
     next();
@@ -261,12 +308,14 @@ export class SlidingWindowRateLimiter {
 }
 
 export function extractClientKey(req: Request, scope: string): string {
-  const forwardedFor = req.headers['x-forwarded-for'];
-  const ip =
-    typeof forwardedFor === 'string' && forwardedFor.trim()
-      ? forwardedFor.split(',')[0].trim()
-      : req.ip || req.socket?.remoteAddress || 'unknown';
-  return `${scope}:${ip.slice(0, 64)}`;
+  // Rely strictly on Express's trusted req.ip (respects `app.set('trust proxy', N)`)
+  // Never parse raw leftmost X-Forwarded-For headers, which callers can trivially spoof.
+  const rawIp =
+    (typeof req.ip === 'string' && req.ip.trim()) ||
+    req.socket?.remoteAddress ||
+    'unknown';
+  const normalizedIp = rawIp.replace(/^::ffff:/, '').slice(0, 64);
+  return `${scope}:${normalizedIp}`;
 }
 
 export function createRateLimitMiddleware(limiter: SlidingWindowRateLimiter, scope: string) {

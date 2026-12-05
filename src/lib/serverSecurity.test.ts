@@ -1,3 +1,4 @@
+import type { Request, Response } from 'express';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -5,6 +6,9 @@ import {
   DayParamSchema,
   GradePayloadSchema,
   SlidingWindowRateLimiter,
+  createBasicBotProtectionMiddleware,
+  createSecurityHeadersMiddleware,
+  extractClientKey,
   isOriginAllowed,
   parseAllowedOrigins,
 } from './serverSecurity';
@@ -51,6 +55,101 @@ test('SlidingWindowRateLimiter enforces limits, resets after window, and caps me
   // Window expiration restores access
   fakeNow += 61_000;
   assert.equal(limiter.check('grade:1.2.3.4').allowed, true);
+});
+
+test('extractClientKey ignores spoofed leftmost X-Forwarded-For headers and uses trusted req.ip', () => {
+  const req1 = {
+    ip: '::ffff:203.0.113.10',
+    headers: { 'x-forwarded-for': '198.51.100.1, 203.0.113.10' },
+  } as unknown as Request;
+  const req2 = {
+    ip: '::ffff:203.0.113.10',
+    headers: { 'x-forwarded-for': '198.51.100.99, 203.0.113.10' },
+  } as unknown as Request;
+
+  assert.equal(extractClientKey(req1, 'quiz-grade'), 'quiz-grade:203.0.113.10');
+  assert.equal(extractClientKey(req2, 'quiz-grade'), 'quiz-grade:203.0.113.10');
+});
+
+test('createBasicBotProtectionMiddleware blocks known scanners and cross-site non-CORS POSTs', () => {
+  const middleware = createBasicBotProtectionMiddleware();
+
+  let statusCode = 200;
+  let nextCalled = false;
+  const mockRes = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json() {
+      return this;
+    },
+  } as unknown as Response;
+
+  // Scanner UA blocked
+  middleware(
+    { method: 'GET', headers: { 'user-agent': 'sqlmap/1.8' } } as unknown as Request,
+    mockRes,
+    () => {
+      nextCalled = true;
+    }
+  );
+  assert.equal(statusCode, 403);
+  assert.equal(nextCalled, false);
+
+  // Cross-site POST without Origin blocked
+  statusCode = 200;
+  nextCalled = false;
+  middleware(
+    {
+      method: 'POST',
+      headers: { 'user-agent': 'Mozilla/5.0', 'sec-fetch-site': 'cross-site' },
+    } as unknown as Request,
+    mockRes,
+    () => {
+      nextCalled = true;
+    }
+  );
+  assert.equal(statusCode, 403);
+  assert.equal(nextCalled, false);
+
+  // Legitimate browser request allowed
+  statusCode = 200;
+  nextCalled = false;
+  middleware(
+    {
+      method: 'POST',
+      headers: { 'user-agent': 'Mozilla/5.0', 'sec-fetch-site': 'same-origin' },
+    } as unknown as Request,
+    mockRes,
+    () => {
+      nextCalled = true;
+    }
+  );
+  assert.equal(statusCode, 200);
+  assert.equal(nextCalled, true);
+});
+
+test('createSecurityHeadersMiddleware sets CSP, nosniff, and no-store on quiz routes', () => {
+  const middleware = createSecurityHeadersMiddleware(true);
+  const headers: Record<string, string> = {};
+  const mockRes = {
+    setHeader(name: string, value: string) {
+      headers[name] = value;
+    },
+  } as unknown as Response;
+
+  let nextCalled = false;
+  middleware({ path: '/api/quiz/grade' } as unknown as Request, mockRes, () => {
+    nextCalled = true;
+  });
+
+  assert.equal(nextCalled, true);
+  assert.equal(headers['X-Content-Type-Options'], 'nosniff');
+  assert.equal(headers['Cache-Control'], 'no-store');
+  assert.match(headers['Content-Security-Policy'], /default-src 'self'/);
+  assert.match(headers['Content-Security-Policy'], /object-src 'none'/);
+  assert.doesNotMatch(headers['Content-Security-Policy'], /unsafe-eval/);
 });
 
 test('Strict Zod schemas reject unexpected fields, oversized queries, and invalid allowlist values', () => {

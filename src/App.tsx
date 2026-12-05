@@ -135,12 +135,15 @@ export default function App() {
             onDrafts: (nextDrafts) => setDrafts(nextDrafts),
             onAttempts: (nextAttempts) => setAttempts(nextAttempts),
             onError: (err) => {
-              console.error('Firestore listener error:', err);
+              console.error('Cloud sync listener error:', err.message);
               setAuthError('Cloud sync paused due to a connection or permission error.');
             },
           });
         } catch (err) {
-          console.error('Failed to sync profile:', err);
+          console.error(
+            'Profile sync failed:',
+            err instanceof Error ? err.message : 'Unknown error'
+          );
         }
       } else {
         const local = loadLocalStudyData();
@@ -223,7 +226,7 @@ export default function App() {
 
         if (user) {
           void persistSessionDraftToFirestore(user.uid, nextDraft).catch((e) =>
-            console.error('Draft sync failed:', e)
+            console.error('Draft sync failed:', e instanceof Error ? e.message : 'Sync error')
           );
         } else {
           saveLocalStudyData({ drafts: updated, attempts });

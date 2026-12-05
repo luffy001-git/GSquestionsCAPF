@@ -17,6 +17,7 @@ import {
   DayParamSchema,
   GradePayloadSchema,
   SlidingWindowRateLimiter,
+  createBasicBotProtectionMiddleware,
   createCorsMiddleware,
   createRateLimitMiddleware,
   createSecurityHeadersMiddleware,
@@ -75,12 +76,17 @@ async function createServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  if (process.env.TRUST_PROXY_HOPS !== undefined && process.env.TRUST_PROXY_HOPS.trim() !== '') {
+    const hops = Math.max(0, Math.min(3, Number(process.env.TRUST_PROXY_HOPS) || 0));
+    app.set('trust proxy', hops);
+  } else {
+    app.set('trust proxy', isProd ? ['loopback', 'linklocal', 'uniquelocal'] : false);
+  }
 
-  // Security headers across all responses
-  app.use(createSecurityHeadersMiddleware());
+  // Security headers (including CSP) across all responses
+  app.use(createSecurityHeadersMiddleware(isProd));
 
-  // Strict trusted-origin CORS & rate limiting on /api routes
+  // Strict trusted-origin CORS, basic bot protection, and rate limiting on /api routes
   const allowedOrigins = parseAllowedOrigins({
     allowedOriginsEnv: process.env.ALLOWED_ORIGINS,
     appUrlEnv: process.env.APP_URL,
@@ -89,15 +95,20 @@ async function createServer() {
 
   const windowMs = Math.max(10_000, Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000);
   const readMax = Math.max(10, Number(process.env.RATE_LIMIT_MAX_REQUESTS) || 60);
+  const quizWriteMax = Math.max(
+    5,
+    Math.min(readMax, Number(process.env.QUIZ_RATE_LIMIT_MAX_REQUESTS) || 20)
+  );
   const readRateLimiter = new SlidingWindowRateLimiter({
     windowMs,
     maxRequests: readMax,
   });
   const quizWriteRateLimiter = new SlidingWindowRateLimiter({
     windowMs,
-    maxRequests: Math.min(20, readMax),
+    maxRequests: quizWriteMax,
   });
 
+  app.use('/api', createBasicBotProtectionMiddleware());
   app.use('/api', createCorsMiddleware(allowedOrigins));
   app.use('/api', createRateLimitMiddleware(readRateLimiter, 'api-read'));
   app.use('/api', requireJsonContentType);

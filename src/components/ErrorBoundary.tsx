@@ -2,24 +2,20 @@ import React from 'react';
 
 interface State {
   hasError: boolean;
-  message: string;
 }
 
 export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, State> {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false };
   }
 
-  static getDerivedStateFromError(error: Error): State {
-    return {
-      hasError: true,
-      message: error?.message || 'An unexpected error occurred while rendering this view.',
-    };
+  static getDerivedStateFromError(): State {
+    return { hasError: true };
   }
 
   componentDidCatch(error: Error) {
-    console.error('Application ErrorBoundary caught:', error);
+    console.error('Application ErrorBoundary caught:', error?.name || 'RenderError');
   }
 
   render() {
