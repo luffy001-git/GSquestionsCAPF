@@ -393,7 +393,7 @@ export default function App() {
     <div className="min-h-screen bg-[#FAF9F6] text-[#23211E] flex flex-col">
       {/* Strict 3-Zone Top Navigation Bar (52px mobile, 64px desktop) */}
       <header className="sticky top-0 z-30 h-[52px] md:h-16 bg-[#FAF9F6]/95 backdrop-blur border-b border-[#E6E2DA]">
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Brand logo + wordmark linked to home */}
           <a
             href={import.meta.env.BASE_URL}
@@ -403,7 +403,7 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             aria-label="KNOWMETRY Home"
-            className="group inline-flex items-center gap-2.5 sm:gap-3 shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#254D34]"
+            className="group inline-flex items-center gap-2 sm:gap-3 shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#254D34]"
           >
             <img
               src={`${import.meta.env.BASE_URL}logo.png`}
@@ -412,7 +412,7 @@ export default function App() {
               height={40}
               className="h-8 md:h-10 w-auto object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-[#FAF9F6] dark:p-1 dark:rounded-lg transition-all duration-200 group-hover:scale-105 group-hover:opacity-90"
             />
-            <span className="font-sans text-[20px] sm:text-[26px] font-extrabold tracking-wide leading-none text-[#23211E]">
+            <span className="font-sans text-[28px] sm:text-[34px] font-extrabold tracking-wide leading-none text-[#23211E]">
               ӄռօաʍɛȶʀʏ
             </span>
           </a>
