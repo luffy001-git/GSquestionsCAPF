@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { gradeMistakesDrill, resolveMistakesAndBookmarks } from '../lib/apiClient';
 import { filterMistakeBookmarkItems, type MistakeFilterTab } from '../lib/mistakesLogic';
+import { groupMistakeItemsByNcertChapter } from '../lib/ncertMapping';
+import { NcertRefBadge } from './NcertRefBadge';
 import {
   ALLOWED_SUBJECTS,
   type MistakeBookmarkItem,
@@ -38,6 +40,8 @@ interface MistakesBookmarksViewProps {
   onApplyDrillMastery: (newlyMasteredIds: string[], stillIncorrectIds: string[]) => void;
   onOpenDay: (day: number) => void;
   onDrillModeChange?: (active: boolean) => void;
+  initialNcertChapter?: string;
+  onConsumeInitialNcertChapter?: () => void;
 }
 
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
@@ -51,15 +55,18 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
   onApplyDrillMastery,
   onOpenDay,
   onDrillModeChange,
+  initialNcertChapter,
+  onConsumeInitialNcertChapter,
 }) => {
   const [items, setItems] = useState<MistakeBookmarkItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // List filters
+  // List filters & grouping
   const [tab, setTab] = useState<MistakeFilterTab>('all');
   const [subject, setSubject] = useState<ScienceSubject | ''>('');
   const [ncertChapter, setNcertChapter] = useState('');
+  const [groupByChapter, setGroupByChapter] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
   // Focused mistakes drill state
@@ -121,12 +128,24 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [items, subject]);
 
+  // Apply incoming chapter deep-link from Progress -> NCERT Quick-Revision Focus
+  useEffect(() => {
+    if (!initialNcertChapter) return;
+    setTab('all');
+    setSubject('');
+    setNcertChapter(initialNcertChapter);
+    setGroupByChapter(true);
+    setViewMode('list');
+    onConsumeInitialNcertChapter?.();
+  }, [initialNcertChapter, onConsumeInitialNcertChapter]);
+
   // Reset chapter filter if current selection is no longer present under chosen subject
   useEffect(() => {
+    if (loading || items.length === 0) return;
     if (ncertChapter && !ncertChapterOptions.includes(ncertChapter)) {
       setNcertChapter('');
     }
-  }, [ncertChapter, ncertChapterOptions]);
+  }, [loading, items.length, ncertChapter, ncertChapterOptions]);
 
   const filteredItems = useMemo(
     () => filterMistakeBookmarkItems(items, { tab, subject, ncertChapter }),
@@ -135,6 +154,11 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
   const filteredActiveMistakes = useMemo(
     () => filteredItems.filter((item) => item.isActiveMistake),
+    [filteredItems]
+  );
+
+  const chapterGroups = useMemo(
+    () => groupMistakeItemsByNcertChapter(filteredItems),
     [filteredItems]
   );
 
@@ -721,10 +745,13 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   })}
                 </div>
 
-                <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2">
-                  <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
+                <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
+                    <NcertRefBadge ncertRef={rev.ncertRef} />
+                  </div>
                   <p className="text-sm text-[#3F3B36] leading-relaxed">{rev.explanation}</p>
-                  <p className="text-xs text-[#5E5952] pt-1 border-t border-[#E6E2DA]">
+                  <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
                     <span className="font-medium text-[#23211E]">Source &amp; Reference:</span>{' '}
                     {rev.sourceReference} · {rev.referenceText}
                   </p>
@@ -908,14 +935,17 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           </div>
         </div>
 
-        {/* Sub-bar with count, filtered drill shortcut, and reset */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952]">
-          <span className="font-mono tabular-nums">
-            Showing {filteredItems.length} of {items.length}{' '}
-            {items.length === 1 ? 'question' : 'questions'}
-          </span>
+        {/* Sub-bar with count, NCERT chapter grouping toggle, filtered drill shortcut, and reset */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="font-mono tabular-nums">
+              Showing {filteredItems.length} of {items.length}{' '}
+              {items.length === 1 ? 'question' : 'questions'}
+              {groupByChapter && chapterGroups.length > 0
+                ? ` · ${chapterGroups.length} NCERT ${chapterGroups.length === 1 ? 'chapter' : 'chapters'}`
+                : ''}
+            </span>
 
-          <div className="flex flex-wrap items-center gap-3">
             {(subject || ncertChapter) && filteredActiveMistakes.length > 0 && (
               <button
                 type="button"
@@ -939,6 +969,37 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 Reset filters
               </button>
             )}
+          </div>
+
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] self-start sm:self-auto"
+            role="group"
+            aria-label="Question list layout"
+          >
+            <button
+              type="button"
+              aria-pressed={groupByChapter}
+              onClick={() => setGroupByChapter(true)}
+              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                groupByChapter
+                  ? 'bg-white text-[#23211E] shadow-xs'
+                  : 'text-[#5E5952] hover:text-[#23211E]'
+              }`}
+            >
+              By NCERT Chapter
+            </button>
+            <button
+              type="button"
+              aria-pressed={!groupByChapter}
+              onClick={() => setGroupByChapter(false)}
+              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                !groupByChapter
+                  ? 'bg-white text-[#23211E] shadow-xs'
+                  : 'text-[#5E5952] hover:text-[#23211E]'
+              }`}
+            >
+              Flat List
+            </button>
           </div>
         </div>
       </section>
@@ -989,194 +1050,258 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
             Show All Saved Questions ({items.length})
           </button>
         </div>
-      ) : (
-        <div className="space-y-4">
-          {filteredItems.map((item) => {
-            const isExpanded = Boolean(expandedIds[item.questionId]);
+      ) : (() => {
+        const renderQuestionCard = (item: MistakeBookmarkItem) => {
+          const isExpanded = Boolean(expandedIds[item.questionId]);
 
-            return (
-              <article
-                key={item.questionId}
-                className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4"
-              >
-                {/* Unboxed Metadata + Status Row */}
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-                  <div className="text-xs text-[#5E5952] leading-relaxed">
-                    <span className="font-mono font-semibold text-[#23211E] tabular-nums">
-                      Day {String(item.day).padStart(2, '0')} Q{item.order}
-                    </span>{' '}
-                    <span aria-hidden="true">·</span>{' '}
-                    <span className="font-medium text-[#23211E]">{item.subject}</span>{' '}
-                    <span aria-hidden="true">·</span> {item.topic}{' '}
-                    <span aria-hidden="true">·</span> {item.difficulty}{' '}
-                    <span aria-hidden="true">·</span>{' '}
-                    <span className="text-[#264962] font-medium">{item.ncertChapter}</span>
-                  </div>
-
-                  {/* Explicit Icon + Text Statuses (no static pill boxes) */}
-                  <div className="flex flex-wrap items-center gap-3 text-xs font-medium shrink-0">
-                    {item.isActiveMistake && (
-                      <span className="inline-flex items-center gap-1 text-[#864427] whitespace-nowrap">
-                        <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>
-                          Wrong {item.wrongCount > 1 ? `${item.wrongCount}×` : ''}
-                        </span>
-                      </span>
-                    )}
-                    {item.isMastered && (
-                      <span className="inline-flex items-center gap-1 text-[#254D34] whitespace-nowrap">
-                        <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Mastered</span>
-                      </span>
-                    )}
-                    {item.isBookmarked && (
-                      <span className="inline-flex items-center gap-1 text-[#4A3966] whitespace-nowrap">
-                        <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Bookmarked</span>
-                      </span>
-                    )}
-                  </div>
+          return (
+            <article
+              key={item.questionId}
+              className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4"
+            >
+              {/* Unboxed Metadata + Status Row */}
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                <div className="text-xs text-[#5E5952] leading-relaxed">
+                  <span className="font-mono font-semibold text-[#23211E] tabular-nums">
+                    Day {String(item.day).padStart(2, '0')} Q{item.order}
+                  </span>{' '}
+                  <span aria-hidden="true">·</span>{' '}
+                  <span className="font-medium text-[#23211E]">{item.subject}</span>{' '}
+                  <span aria-hidden="true">·</span> {item.topic}{' '}
+                  <span aria-hidden="true">·</span> {item.difficulty}
+                  {!groupByChapter && (
+                    <>
+                      {' '}
+                      <span aria-hidden="true">·</span>{' '}
+                      <span className="text-[#264962] font-medium">{item.ncertChapter}</span>
+                    </>
+                  )}
                 </div>
 
-                {/* Stem */}
-                <p className="text-base text-[#23211E] font-medium leading-relaxed">{item.stem}</p>
-
-                {/* Action Row */}
-                <div className="pt-3 border-t border-[#F3F1EC] flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(item.questionId)}
-                      aria-expanded={isExpanded}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                    >
-                      {isExpanded ? (
-                        <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
+                {/* Explicit Icon + Text Statuses (no static pill boxes) */}
+                <div className="flex flex-wrap items-center gap-3 text-xs font-medium shrink-0">
+                  {item.isActiveMistake && (
+                    <span className="inline-flex items-center gap-1 text-[#864427] whitespace-nowrap">
+                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>
-                        {isExpanded
-                          ? 'Hide Solution'
-                          : item.solutionUnlocked
-                            ? 'Show Solution'
-                            : 'View Options'}
+                        Wrong {item.wrongCount > 1 ? `${item.wrongCount}×` : ''}
                       </span>
-                    </button>
+                    </span>
+                  )}
+                  {item.isMastered && (
+                    <span className="inline-flex items-center gap-1 text-[#254D34] whitespace-nowrap">
+                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Mastered</span>
+                    </span>
+                  )}
+                  {item.isBookmarked && (
+                    <span className="inline-flex items-center gap-1 text-[#4A3966] whitespace-nowrap">
+                      <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Bookmarked</span>
+                    </span>
+                  )}
+                </div>
+              </div>
 
+              {/* Stem */}
+              <p className="text-base text-[#23211E] font-medium leading-relaxed">{item.stem}</p>
+
+              {/* Action Row */}
+              <div className="pt-3 border-t border-[#F3F1EC] flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleExpanded(item.questionId)}
+                    aria-expanded={isExpanded}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    {isExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isExpanded
+                        ? 'Hide Solution'
+                        : item.solutionUnlocked
+                          ? 'Show Solution'
+                          : 'View Options'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onToggleBookmark(item.questionId)}
+                    aria-pressed={item.isBookmarked}
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      item.isBookmarked
+                        ? 'bg-[#F1EEF6] border-[#D7CFE6] text-[#4A3966]'
+                        : 'bg-white border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
+                    }`}
+                  >
+                    {item.isBookmarked ? (
+                      <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>{item.isBookmarked ? 'Remove Bookmark' : 'Bookmark'}</span>
+                  </button>
+
+                  {item.isWrong && (
                     <button
                       type="button"
-                      onClick={() => onToggleBookmark(item.questionId)}
-                      aria-pressed={item.isBookmarked}
-                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-                        item.isBookmarked
-                          ? 'bg-[#F1EEF6] border-[#D7CFE6] text-[#4A3966]'
-                          : 'bg-white border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
-                      }`}
+                      onClick={() => onToggleMastered(item.questionId)}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
                     >
-                      {item.isBookmarked ? (
-                        <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                      ) : (
-                        <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                      <span>{item.isBookmarked ? 'Remove Bookmark' : 'Bookmark'}</span>
+                      {item.isMastered ? 'Move Back to Mistakes' : 'Mark Mastered'}
                     </button>
+                  )}
+                </div>
 
-                    {item.isWrong && (
+                <button
+                  type="button"
+                  onClick={() => onOpenDay(item.day)}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
+                >
+                  Open Day {String(item.day).padStart(2, '0')}
+                </button>
+              </div>
+
+              {/* Expandable Options & Verified Solution Panel */}
+              {isExpanded && (
+                <div className="pt-3 space-y-4">
+                  <div className="grid grid-cols-1 gap-2">
+                    {OPTION_KEYS.map((key) => {
+                      const isRight = item.solutionUnlocked && key === item.correctOption;
+                      const isLastWrong =
+                        item.solutionUnlocked &&
+                        item.isWrong &&
+                        key === item.lastSelectedOption &&
+                        key !== item.correctOption;
+
+                      let rowClass = 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E]';
+                      let tag = '';
+                      if (isRight) {
+                        rowClass = 'bg-[#EBF2EC] border-[#254D34]/40 text-[#1D3E2A]';
+                        tag = 'Correct answer';
+                      } else if (isLastWrong) {
+                        rowClass = 'bg-[#F9EFE8] border-[#864427]/40 text-[#864427]';
+                        tag = 'Your previous pick';
+                      }
+
+                      return (
+                        <div
+                          key={key}
+                          className={`rounded-xl border px-4 py-2.5 text-sm flex items-start justify-between gap-3 ${rowClass}`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <span className="font-mono font-semibold shrink-0">{key}.</span>
+                            <span className="leading-relaxed">{item.options[key]}</span>
+                          </div>
+                          {tag && (
+                            <span className="text-xs font-medium shrink-0 whitespace-nowrap">
+                              {tag}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {item.solutionUnlocked && item.explanation ? (
+                    <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
+                        <NcertRefBadge ncertRef={item.ncertRef} />
+                      </div>
+                      <p className="text-sm text-[#3F3B36] leading-relaxed">{item.explanation}</p>
+                      <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
+                        <span className="font-medium text-[#23211E]">Source &amp; Reference:</span>{' '}
+                        {item.sourceReference} · {item.referenceText}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl bg-[#EAF2F7] border border-[#C9DCE8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#264962]">
+                      <div className="flex items-start gap-2">
+                        <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>
+                          Answer key and NCERT explanation stay locked until you submit Day{' '}
+                          {String(item.day).padStart(2, '0')} so your practice stays spoiler-free.
+                        </span>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => onToggleMastered(item.questionId)}
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
+                        onClick={() => onOpenDay(item.day)}
+                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white border border-[#C9DCE8] font-medium text-[#264962] hover:bg-[#F8FBFD] cursor-pointer whitespace-nowrap self-start sm:self-center"
                       >
-                        {item.isMastered ? 'Move Back to Mistakes' : 'Mark Mastered'}
+                        Continue Day {String(item.day).padStart(2, '0')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </article>
+          );
+        };
+
+        if (!groupByChapter) {
+          return <div className="space-y-4">{filteredItems.map(renderQuestionCard)}</div>;
+        }
+
+        return (
+          <div className="space-y-7">
+            {chapterGroups.map((group) => {
+              const groupActiveMistakes = group.items.filter((i) => i.isActiveMistake);
+              const metaParts: string[] = [];
+              if (group.activeMistakeCount > 0) {
+                metaParts.push(
+                  `${group.activeMistakeCount} active ${
+                    group.activeMistakeCount === 1 ? 'mistake' : 'mistakes'
+                  }`
+                );
+              }
+              if (group.bookmarkedCount > 0) {
+                metaParts.push(`${group.bookmarkedCount} bookmarked`);
+              }
+              if (group.masteredCount > 0) {
+                metaParts.push(`${group.masteredCount} mastered`);
+              }
+
+              return (
+                <section
+                  key={group.key}
+                  aria-label={`NCERT ${group.label}`}
+                  className="space-y-3"
+                >
+                  <div className="rounded-2xl bg-[#FAF9F6] border border-[#E6E2DA] px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1.5 min-w-0">
+                      <NcertRefBadge ncertRef={group.ncertRef} />
+                      <p className="text-xs text-[#5E5952] font-mono tabular-nums">
+                        {group.items.length}{' '}
+                        {group.items.length === 1 ? 'question' : 'questions'}
+                        {metaParts.length > 0 ? ` · ${metaParts.join(' · ')}` : ''}
+                      </p>
+                    </div>
+
+                    {groupActiveMistakes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => startMistakesDrill(groupActiveMistakes)}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#C8DACB] text-xs font-medium text-[#254D34] hover:bg-[#EBF2EC] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap self-start sm:self-center shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Drill Chapter ({groupActiveMistakes.length})</span>
                       </button>
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onOpenDay(item.day)}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
-                  >
-                    Open Day {String(item.day).padStart(2, '0')}
-                  </button>
-                </div>
-
-                {/* Expandable Options & Verified Solution Panel */}
-                {isExpanded && (
-                  <div className="pt-3 space-y-4">
-                    <div className="grid grid-cols-1 gap-2">
-                      {OPTION_KEYS.map((key) => {
-                        const isRight = item.solutionUnlocked && key === item.correctOption;
-                        const isLastWrong =
-                          item.solutionUnlocked &&
-                          item.isWrong &&
-                          key === item.lastSelectedOption &&
-                          key !== item.correctOption;
-
-                        let rowClass = 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E]';
-                        let tag = '';
-                        if (isRight) {
-                          rowClass = 'bg-[#EBF2EC] border-[#254D34]/40 text-[#1D3E2A]';
-                          tag = 'Correct answer';
-                        } else if (isLastWrong) {
-                          rowClass = 'bg-[#F9EFE8] border-[#864427]/40 text-[#864427]';
-                          tag = 'Your previous pick';
-                        }
-
-                        return (
-                          <div
-                            key={key}
-                            className={`rounded-xl border px-4 py-2.5 text-sm flex items-start justify-between gap-3 ${rowClass}`}
-                          >
-                            <div className="flex items-start gap-2.5">
-                              <span className="font-mono font-semibold shrink-0">{key}.</span>
-                              <span className="leading-relaxed">{item.options[key]}</span>
-                            </div>
-                            {tag && (
-                              <span className="text-xs font-medium shrink-0 whitespace-nowrap">
-                                {tag}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {item.solutionUnlocked && item.explanation ? (
-                      <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2">
-                        <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
-                        <p className="text-sm text-[#3F3B36] leading-relaxed">{item.explanation}</p>
-                        <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
-                          <span className="font-medium text-[#23211E]">Source &amp; NCERT:</span>{' '}
-                          {item.sourceReference} · {item.referenceText}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="rounded-xl bg-[#EAF2F7] border border-[#C9DCE8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#264962]">
-                        <div className="flex items-start gap-2">
-                          <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                          <span>
-                            Answer key and NCERT explanation stay locked until you submit Day{' '}
-                            {String(item.day).padStart(2, '0')} so your practice stays spoiler-free.
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onOpenDay(item.day)}
-                          className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white border border-[#C9DCE8] font-medium text-[#264962] hover:bg-[#F8FBFD] cursor-pointer whitespace-nowrap self-start sm:self-center"
-                        >
-                          Continue Day {String(item.day).padStart(2, '0')}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
+                  <div className="space-y-4">{group.items.map(renderQuestionCard)}</div>
+                </section>
+              );
+            })}
+          </div>
+        );
+      })()}
     </div>
   );
 };

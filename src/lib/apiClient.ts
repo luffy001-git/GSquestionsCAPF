@@ -7,6 +7,7 @@ import {
   aggregateMistakesAndBookmarks,
   gradeMistakesDrillSession,
 } from './mistakesLogic';
+import { groupWeakAreasByNcertChapter } from './ncertMapping';
 import type {
   BankSummaryResponse,
   DayCurriculumBlueprint,
@@ -14,6 +15,7 @@ import type {
   GradedQuizResult,
   MistakeBookmarkItem,
   MistakesDrillResult,
+  NcertChapterWeakness,
   OptionKey,
   PublicQuestion,
   QuestionAuditRecord,
@@ -325,4 +327,35 @@ export async function gradeMistakesDrill(
   }
   return gradeMistakesDrillSession(matched, answers);
 }
+
+export async function fetchNcertWeakChapters(
+  attempts: StoredQuizAttempt[],
+  signal?: AbortSignal
+): Promise<NcertChapterWeakness[]> {
+  if (attempts.length === 0) return [];
+
+  const compactAttempts = attempts.slice(-300).map((att) => ({
+    day: att.day,
+    answers: att.answers,
+    submittedAt: att.submittedAt,
+  }));
+
+  const remote = await fetchJsonIfAvailable<{ chapters: NcertChapterWeakness[] }>(
+    '/api/progress/ncert-weak-chapters',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ attempts: compactAttempts }),
+      signal,
+    }
+  );
+  if (remote.ok) return Array.isArray(remote.data.chapters) ? remote.data.chapters : [];
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load NCERT chapter revision mapping.');
+  }
+
+  const bank = await import('../data/questions');
+  return groupWeakAreasByNcertChapter(bank.ALL_VERIFIED_QUESTIONS, compactAttempts);
+}
+
 

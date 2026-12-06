@@ -7,6 +7,7 @@ import {
   GradePayloadSchema,
   MistakesDrillGradePayloadSchema,
   MistakesResolvePayloadSchema,
+  NcertWeakChaptersPayloadSchema,
   SlidingWindowRateLimiter,
   createBasicBotProtectionMiddleware,
   createSecurityHeadersMiddleware,
@@ -249,6 +250,33 @@ test('Strict Zod schemas reject unexpected fields, oversized queries, and invali
     MistakesDrillGradePayloadSchema.safeParse({
       questionIds: [],
       answers: {},
+    }).success,
+    false
+  );
+
+  // NCERT weak chapters payload schema accepts valid attempts and rejects unknown fields/invalid days
+  assert.equal(
+    NcertWeakChaptersPayloadSchema.safeParse({
+      attempts: [
+        {
+          day: 2,
+          answers: { 'CAPF-D02-Q01': 'A' },
+          submittedAt: '2026-01-02T10:00:00.000Z',
+        },
+      ],
+    }).success,
+    true
+  );
+  assert.equal(
+    NcertWeakChaptersPayloadSchema.safeParse({
+      attempts: [
+        {
+          day: 99,
+          answers: { 'CAPF-D02-Q01': 'A' },
+          submittedAt: '2026-01-02T10:00:00.000Z',
+        },
+      ],
+      unexpected: true,
     }).success,
     false
   );

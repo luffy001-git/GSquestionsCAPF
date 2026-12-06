@@ -9,6 +9,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { GradedQuizResult, OptionKey, StoredQuizAttempt } from '../types/quiz';
+import { NcertRefBadge } from './NcertRefBadge';
 
 interface QuizReviewViewProps {
   result: GradedQuizResult;
@@ -351,11 +352,14 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
                   })}
                 </div>
 
-                {/* Educational Explanation & Audit Reference */}
-                <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2">
-                  <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
+                {/* Educational Explanation & NCERT Quick-Revision Badge */}
+                <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
+                    {item.ncertRef && <NcertRefBadge ncertRef={item.ncertRef} />}
+                  </div>
                   <p className="text-sm text-[#3F3B36] leading-relaxed">{item.explanation}</p>
-                  <p className="text-xs text-[#5E5952] pt-1 border-t border-[#E6E2DA]">
+                  <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
                     <span className="font-medium text-[#23211E]">Source &amp; Verification:</span>{' '}
                     {item.sourceReference} · {item.referenceText} · Status: {item.verificationStatus}
                   </p>

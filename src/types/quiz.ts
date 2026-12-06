@@ -29,6 +29,12 @@ export type VerificationStatus = 'Verified' | 'Pending Review';
 
 export type OptionKey = 'A' | 'B' | 'C' | 'D';
 
+export interface NcertRef {
+  class: string; // e.g., "Class X"
+  subject: string; // e.g., "Science", "Physics", "Chemistry", "Biology"
+  chapter: string; // e.g., "Ch. 10 — Light: Reflection and Refraction"
+}
+
 export interface QuestionAuditRecord {
   sourceChecked: boolean;
   answerVerified: boolean;
@@ -53,6 +59,7 @@ export interface QuestionRecord {
   options: Record<OptionKey, string>;
   correctOption: OptionKey;
   explanation: string;
+  ncertRef?: NcertRef;
   audit: QuestionAuditRecord;
 }
 
@@ -92,6 +99,7 @@ export interface QuestionReviewItem {
   sourceReference: string;
   verificationStatus: VerificationStatus;
   referenceText: string;
+  ncertRef: NcertRef;
   stem: string;
   options: Record<OptionKey, string>;
   selectedOption: OptionKey | null;
@@ -119,6 +127,20 @@ export interface TopicBreakdownEntry {
   correct: number;
   incorrect: number;
   accuracyPct: number;
+  ncertRef?: NcertRef;
+}
+
+export interface NcertChapterWeakness {
+  key: string;
+  ncertRef: NcertRef;
+  label: string;
+  attempted: number;
+  correct: number;
+  incorrect: number;
+  accuracyPct: number;
+  topics: string[];
+  days: number[];
+  missedQuestionIds: string[];
 }
 
 export interface GradedQuizResult {
@@ -250,6 +272,7 @@ export interface MistakeBookmarkItem {
   sourceYear: number | null;
   sourceReference: string;
   referenceText: string;
+  ncertRef: NcertRef;
   ncertChapter: string;
   stem: string;
   options: Record<OptionKey, string>;

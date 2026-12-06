@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -13,13 +13,19 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowRight, BookOpen } from 'lucide-react';
-import type { StoredQuizAttempt, UserProgressMetrics } from '../types/quiz';
+import { fetchNcertWeakChapters } from '../lib/apiClient';
+import type {
+  NcertChapterWeakness,
+  StoredQuizAttempt,
+  UserProgressMetrics,
+} from '../types/quiz';
 
 interface ProgressDashboardProps {
   progress: UserProgressMetrics;
   attempts: StoredQuizAttempt[];
   onOpenDay: (day: number) => void;
   onReviewAttempt: (attempt: StoredQuizAttempt) => void;
+  onOpenMistakesForChapter?: (ncertChapterLabel: string) => void;
 }
 
 const SUBJECT_BAR_COLORS = [
@@ -37,7 +43,37 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
   attempts,
   onOpenDay,
   onReviewAttempt,
+  onOpenMistakesForChapter,
 }) => {
+  const [weakView, setWeakView] = useState<'ncert' | 'topic'>('ncert');
+  const [weakChapters, setWeakChapters] = useState<NcertChapterWeakness[]>([]);
+  const [weakChaptersLoading, setWeakChaptersLoading] = useState(false);
+
+  useEffect(() => {
+    if (attempts.length === 0) {
+      setWeakChapters([]);
+      setWeakChaptersLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setWeakChaptersLoading(true);
+    fetchNcertWeakChapters(attempts, controller.signal)
+      .then((chapters) => {
+        setWeakChapters(chapters);
+      })
+      .catch(() => {
+        // Non-fatal fallback; By Topic view remains available
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setWeakChaptersLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [attempts]);
+
   if (progress.totalAttempts === 0) {
     return (
       <div className="max-w-2xl mx-auto my-8 sm:my-14 rounded-2xl bg-white border border-[#E6E2DA] p-8 sm:p-10 text-center space-y-5">
@@ -267,20 +303,114 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
         </div>
       </section>
 
-      {/* Topic-Wise Weak Areas & Historical Performance */}
+      {/* NCERT Quick-Revision Weak Areas & Historical Performance */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Weak Areas */}
-        <div className="lg:col-span-5 rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-[#23211E]">
-              Topic-Wise Revision Focus
-            </h2>
-            <p className="text-xs text-[#5E5952] mt-0.5">
-              Topics with incorrect responses or accuracy below 80%, ranked by urgency.
-            </p>
+        {/* Weak Areas Grouped by Exact NCERT Class & Chapter */}
+        <div className="lg:col-span-6 rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#23211E]">
+                NCERT Quick-Revision Focus
+              </h2>
+              <p className="text-xs text-[#5E5952] mt-0.5">
+                {weakView === 'ncert'
+                  ? 'Exact NCERT Class & Chapters to re-read based on your missed questions.'
+                  : 'Topics with incorrect responses or accuracy below 80%, ranked by urgency.'}
+              </p>
+            </div>
+
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] self-start shrink-0"
+              role="tablist"
+              aria-label="Weak areas grouping mode"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={weakView === 'ncert'}
+                onClick={() => setWeakView('ncert')}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  weakView === 'ncert'
+                    ? 'bg-white text-[#23211E] shadow-xs'
+                    : 'text-[#5E5952] hover:text-[#23211E]'
+                }`}
+              >
+                By NCERT Chapter
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={weakView === 'topic'}
+                onClick={() => setWeakView('topic')}
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  weakView === 'topic'
+                    ? 'bg-white text-[#23211E] shadow-xs'
+                    : 'text-[#5E5952] hover:text-[#23211E]'
+                }`}
+              >
+                By Topic
+              </button>
+            </div>
           </div>
 
-          {progress.weakTopics.length === 0 ? (
+          {weakView === 'ncert' ? (
+            weakChaptersLoading ? (
+              <div className="py-6 text-center text-xs text-[#5E5952]">
+                Mapping weak areas to NCERT chapters…
+              </div>
+            ) : weakChapters.length === 0 ? (
+              <div className="rounded-xl bg-[#EBF2EC] p-4 text-xs text-[#254D34]">
+                No weak NCERT chapters detected yet—you have ≥80% accuracy across every attempted
+                chapter so far.
+              </div>
+            ) : (
+              <div className="divide-y divide-[#F3F1EC]">
+                {weakChapters.slice(0, 12).map((ch) => (
+                  <div
+                    key={ch.key}
+                    className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-[11px] font-semibold text-[#264962] inline-flex items-center gap-1.5">
+                        <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          NCERT {ch.ncertRef.class} {ch.ncertRef.subject}
+                        </span>
+                      </p>
+                      <p className="text-sm font-medium text-[#23211E] leading-snug">
+                        {ch.ncertRef.chapter}
+                      </p>
+                      <p className="text-xs text-[#5E5952]">
+                        {ch.topics.join(' · ')} <span aria-hidden="true">·</span>{' '}
+                        {ch.days.map((d) => `Day ${String(d).padStart(2, '0')}`).join(', ')}
+                      </p>
+                    </div>
+
+                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                      <div className="sm:text-right">
+                        <p className="font-mono text-sm font-semibold text-[#864427] tabular-nums">
+                          {ch.incorrect} missed · {ch.accuracyPct}%
+                        </p>
+                        <p className="font-mono text-[11px] text-[#5E5952] tabular-nums">
+                          {ch.correct}/{ch.attempted} correct
+                        </p>
+                      </div>
+
+                      {onOpenMistakesForChapter && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenMistakesForChapter(ch.label)}
+                          className="min-h-[34px] px-3 py-1 rounded-lg bg-[#EAF2F7] border border-[#C9DCE8] text-xs font-medium text-[#264962] hover:bg-[#DCE9F2] cursor-pointer whitespace-nowrap"
+                        >
+                          Review Chapter
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : progress.weakTopics.length === 0 ? (
             <div className="rounded-xl bg-[#EBF2EC] p-4 text-xs text-[#254D34]">
               No weak topics detected yet—you have ≥80% accuracy across every attempted topic so
               far.
@@ -294,7 +424,12 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-[#23211E] truncate">{topic.topic}</p>
-                    <p className="text-xs text-[#5E5952]">{topic.subject}</p>
+                    <p className="text-xs text-[#5E5952]">
+                      {topic.subject}
+                      {topic.ncertRef
+                        ? ` · NCERT ${topic.ncertRef.class} ${topic.ncertRef.subject} (${topic.ncertRef.chapter})`
+                        : ''}
+                    </p>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="font-mono text-sm font-semibold text-[#864427] tabular-nums">
@@ -311,7 +446,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
         </div>
 
         {/* Historical Attempts Table */}
-        <div className="lg:col-span-7 rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
+        <div className="lg:col-span-6 rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#23211E]">
               Historical Quiz Attempts

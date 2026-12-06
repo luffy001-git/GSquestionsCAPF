@@ -11,6 +11,7 @@ import {
   auditQuestionBank,
   buildSourceCounts,
 } from '../../lib/scoring';
+import { resolveNcertRefForQuestion } from '../../lib/ncertMapping';
 import { buildFiftyDayBlueprints } from '../curriculum';
 import { DAYS_01_02_QUESTIONS } from './days01_02';
 import { DAYS_03_04_QUESTIONS } from './days03_04';
@@ -18,13 +19,18 @@ import { DAYS_05_06_QUESTIONS } from './days05_06';
 import { DAYS_07_08_QUESTIONS } from './days07_08';
 import { DAYS_09_10_QUESTIONS } from './days09_10';
 
-export const ALL_VERIFIED_QUESTIONS: QuestionRecord[] = [
+const RAW_VERIFIED_QUESTIONS: QuestionRecord[] = [
   ...DAYS_01_02_QUESTIONS,
   ...DAYS_03_04_QUESTIONS,
   ...DAYS_05_06_QUESTIONS,
   ...DAYS_07_08_QUESTIONS,
   ...DAYS_09_10_QUESTIONS,
 ];
+
+export const ALL_VERIFIED_QUESTIONS: QuestionRecord[] = RAW_VERIFIED_QUESTIONS.map((q) => ({
+  ...q,
+  ncertRef: resolveNcertRefForQuestion(q),
+}));
 
 const QUESTIONS_BY_DAY = new Map<number, QuestionRecord[]>();
 for (const q of ALL_VERIFIED_QUESTIONS) {

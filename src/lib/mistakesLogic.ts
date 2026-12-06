@@ -9,6 +9,7 @@ import type {
   StudyExtrasState,
 } from '../types/quiz';
 import { CAPF_CORRECT_MARKS, CAPF_NEGATIVE_PENALTY, CAPF_UNANSWERED_MARKS, round2 } from './scoring';
+import { formatNcertChapterLabel, resolveNcertRefForQuestion } from './ncertMapping';
 
 const STUDY_EXTRAS_STORAGE_KEY = 'knowmetry_study_extras_v1';
 
@@ -216,6 +217,7 @@ export function aggregateMistakesAndBookmarks(
     );
     const isActiveMistake = isWrong && !isMastered;
     const solutionUnlocked = submittedDays.has(q.day);
+    const ncertRef = resolveNcertRefForQuestion(q);
 
     items.push({
       questionId: q.id,
@@ -228,7 +230,8 @@ export function aggregateMistakesAndBookmarks(
       sourceYear: q.sourceYear,
       sourceReference: q.sourceReference,
       referenceText: q.audit.referenceText,
-      ncertChapter: extractNcertChapterLabel(q.audit.referenceText),
+      ncertRef,
+      ncertChapter: formatNcertChapterLabel(ncertRef),
       stem: q.stem,
       options: { ...q.options },
       isWrong,
@@ -320,6 +323,7 @@ export function gradeMistakesDrillSession(
       sourceReference: q.sourceReference,
       verificationStatus: q.verificationStatus,
       referenceText: q.audit.referenceText,
+      ncertRef: resolveNcertRefForQuestion(q),
       stem: q.stem,
       options: { ...q.options },
       selectedOption,

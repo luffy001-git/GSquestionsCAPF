@@ -82,6 +82,22 @@ export const MistakesDrillGradePayloadSchema = z
   })
   .strict();
 
+export const NcertWeakChaptersPayloadSchema = z
+  .object({
+    attempts: z
+      .array(
+        z
+          .object({
+            day: z.number().int().min(1).max(50),
+            answers: createAnswersMapSchema(25),
+            submittedAt: z.string().min(4).max(40),
+          })
+          .strict()
+      )
+      .max(300),
+  })
+  .strict();
+
 export const AuditLogQuerySchema = z
   .object({
     subject: z
@@ -243,7 +259,11 @@ export function createSecurityHeadersMiddleware(isProd = false) {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     res.setHeader('X-DNS-Prefetch-Control', 'off');
 
-    if (req.path.startsWith('/api/quiz') || req.path.startsWith('/api/mistakes')) {
+    if (
+      req.path.startsWith('/api/quiz') ||
+      req.path.startsWith('/api/mistakes') ||
+      req.path.startsWith('/api/progress')
+    ) {
       res.setHeader('Cache-Control', 'no-store');
     }
 

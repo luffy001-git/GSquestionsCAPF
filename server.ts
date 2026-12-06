@@ -16,12 +16,14 @@ import {
   aggregateMistakesAndBookmarks,
   gradeMistakesDrillSession,
 } from './src/lib/mistakesLogic';
+import { groupWeakAreasByNcertChapter } from './src/lib/ncertMapping';
 import {
   AuditLogQuerySchema,
   DayParamSchema,
   GradePayloadSchema,
   MistakesDrillGradePayloadSchema,
   MistakesResolvePayloadSchema,
+  NcertWeakChaptersPayloadSchema,
   SlidingWindowRateLimiter,
   createBasicBotProtectionMiddleware,
   createCorsMiddleware,
@@ -119,6 +121,7 @@ async function createServer() {
   app.use('/api', createRateLimitMiddleware(readRateLimiter, 'api-read'));
   app.use('/api', requireJsonContentType);
   app.use('/api/mistakes/resolve', express.json({ limit: '128kb', strict: true }));
+  app.use('/api/progress/ncert-weak-chapters', express.json({ limit: '128kb', strict: true }));
   app.use('/api', express.json({ limit: '16kb', strict: true }));
 
   // 1. Bank Summary & Marking Scheme
@@ -346,6 +349,17 @@ async function createServer() {
       });
     }
   );
+
+  // 9. NCERT Quick-Revision Weak Chapter Grouping
+  app.post('/api/progress/ncert-weak-chapters', (req: Request, res: Response) => {
+    const parsed = NcertWeakChaptersPayloadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid NCERT weak chapters request payload.' });
+    }
+
+    const chapters = groupWeakAreasByNcertChapter(ALL_VERIFIED_QUESTIONS, parsed.data.attempts);
+    return res.json({ chapters });
+  });
 
   // Unknown API route handler
   app.use('/api', (_req: Request, res: Response) => {

@@ -4,6 +4,7 @@ import {
   type DailySessionDraft,
   type DayProgressSummary,
   type GradedQuizResult,
+  type NcertRef,
   type OptionKey,
   type PublicQuestion,
   type QuestionRecord,
@@ -15,6 +16,7 @@ import {
   type TopicBreakdownEntry,
   type UserProgressMetrics,
 } from '../types/quiz';
+import { resolveNcertRefForQuestion } from './ncertMapping';
 
 // Verified UPSC CAPF (Assistant Commandants) Paper-I Marking Scheme:
 // 125 questions = 250 marks (+2 marks per correct answer; 1/3rd negative marking = -2/3 mark per wrong answer; 0 for unanswered)
@@ -76,7 +78,14 @@ export function gradeSession(
   >();
   const topicMap = new Map<
     string,
-    { subject: ScienceSubject; topic: string; attempted: number; correct: number; incorrect: number }
+    {
+      subject: ScienceSubject;
+      topic: string;
+      attempted: number;
+      correct: number;
+      incorrect: number;
+      ncertRef?: NcertRef;
+    }
   >();
 
   const reviews: QuestionReviewItem[] = sorted.map((q) => {
@@ -88,6 +97,7 @@ export function gradeSession(
 
     const isUnanswered = selectedOption === null;
     const isCorrect = !isUnanswered && selectedOption === q.correctOption;
+    const ncertRef = resolveNcertRefForQuestion(q);
 
     let marksAwarded = CAPF_UNANSWERED_MARKS;
     if (isCorrect) {
@@ -125,6 +135,7 @@ export function gradeSession(
         attempted: 0,
         correct: 0,
         incorrect: 0,
+        ncertRef,
       };
       t.attempted += 1;
       if (isCorrect) t.correct += 1;
@@ -143,6 +154,7 @@ export function gradeSession(
       sourceReference: q.sourceReference,
       verificationStatus: q.verificationStatus,
       referenceText: q.audit.referenceText,
+      ncertRef,
       stem: q.stem,
       options: { ...q.options },
       selectedOption,
