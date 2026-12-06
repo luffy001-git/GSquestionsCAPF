@@ -13,32 +13,27 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowRight, BookOpen } from 'lucide-react';
+import { getSubjectMeta } from '../data/subjects';
 import { fetchNcertWeakChapters } from '../lib/apiClient';
+import { SubjectBadge } from './QuestionBadges';
 import type {
   NcertChapterWeakness,
+  PaperOneSubjectSlug,
   StoredQuizAttempt,
   UserProgressMetrics,
 } from '../types/quiz';
 
 interface ProgressDashboardProps {
+  activeSubject: PaperOneSubjectSlug;
   progress: UserProgressMetrics;
   attempts: StoredQuizAttempt[];
-  onOpenDay: (day: number) => void;
+  onOpenDay: (subject: PaperOneSubjectSlug, day: number) => void;
   onReviewAttempt: (attempt: StoredQuizAttempt) => void;
   onOpenMistakesForChapter?: (ncertChapterLabel: string) => void;
 }
 
-const SUBJECT_BAR_COLORS = [
-  '#2D5A3F',
-  '#3A6B88',
-  '#655285',
-  '#9A5C3D',
-  '#4B7A5D',
-  '#567E96',
-  '#7D6B99',
-];
-
 export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
+  activeSubject,
   progress,
   attempts,
   onOpenDay,
@@ -91,15 +86,24 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
         </div>
         <button
           type="button"
-          onClick={() => onOpenDay(1)}
+          onClick={() => onOpenDay(activeSubject, 1)}
           className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer"
         >
-          <span>Start Day 01 Session</span>
+          <span>Start {getSubjectMeta(activeSubject).shortName} · Day 01</span>
           <ArrowRight className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
     );
   }
+
+  const totalCompletedAcrossSubjects = Object.values(progress.subjectCompletedDays).reduce(
+    (acc, n) => acc + n,
+    0
+  );
+  const totalInProgressAcrossSubjects = Object.values(progress.subjectInProgressDays).reduce(
+    (acc, n) => acc + n,
+    0
+  );
 
   const minTrendScore = Math.min(0, ...progress.historicalTrend.map((p) => p.score));
   const yDomainMin = minTrendScore < 0 ? Math.floor(minTrendScore / 10) * 10 : 0;
@@ -107,6 +111,16 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
     yDomainMin < 0
       ? [yDomainMin, 0, 10, 20, 30, 40]
       : [0, 10, 20, 30, 40];
+
+  const subjectChartData = progress.subjectStats.map((stat) => {
+    const meta = getSubjectMeta(stat.subject);
+    return {
+      ...stat,
+      shortName: meta.shortName,
+      fullName: meta.name,
+      accentHex: meta.accentHex,
+    };
+  });
 
   return (
     <div className="space-y-10 pb-16 pt-2">
@@ -151,13 +165,13 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
         </div>
 
         <div className="rounded-2xl bg-[#EAF2F7] border border-[#C9DCE8] p-5 space-y-1">
-          <p className="text-xs text-[#264962]">Days Completed</p>
+          <p className="text-xs text-[#264962]">Subject Days Completed</p>
           <p className="font-mono text-2xl sm:text-3xl font-semibold text-[#264962] tabular-nums">
-            {progress.completedDaysCount}
-            <span className="text-base font-normal text-[#264962]/70"> / 50</span>
+            {totalCompletedAcrossSubjects}
+            <span className="text-base font-normal text-[#264962]/70"> / 250</span>
           </p>
           <p className="text-xs text-[#264962]/80">
-            {progress.inProgressDaysCount} currently in progress
+            {totalInProgressAcrossSubjects} currently in progress
           </p>
         </div>
 
@@ -252,14 +266,14 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
               Subject-Wise Accuracy (%)
             </h2>
             <p className="text-xs text-[#5E5952] mt-0.5">
-              Accuracy computed strictly from attempted General Science questions by discipline.
+              Accuracy across all five official UPSC CAPF (AC) Paper-I subjects from your attempts.
             </p>
           </div>
 
           <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
-                data={progress.subjectStats}
+                data={subjectChartData}
                 layout="vertical"
                 margin={{ top: 4, right: 20, left: 10, bottom: 4 }}
               >
@@ -274,8 +288,8 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                 />
                 <YAxis
                   type="category"
-                  dataKey="subject"
-                  width={128}
+                  dataKey="shortName"
+                  width={126}
                   tick={{ fontSize: 11, fill: '#23211E' }}
                   axisLine={false}
                   tickLine={false}
@@ -290,16 +304,130 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                   formatter={(value: unknown) => [`${Number(value ?? 0)}%`, 'Accuracy']}
                 />
                 <Bar dataKey="accuracyPct" radius={[0, 6, 6, 0]} barSize={20}>
-                  {progress.subjectStats.map((entry, index) => (
-                    <Cell
-                      key={entry.subject}
-                      fill={SUBJECT_BAR_COLORS[index % SUBJECT_BAR_COLORS.length]}
-                    />
+                  {subjectChartData.map((entry) => (
+                    <Cell key={entry.subject} fill={entry.accentHex} />
                   ))}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>
+        </div>
+      </section>
+
+      {/* All 5 Paper-I Subjects — Accuracy & Official Score Breakdown */}
+      <section
+        className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-5"
+        aria-label="Paper-I Subject-Wise Accuracy and Score Breakdown"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-4 border-b border-[#F3F1EC]">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-[#23211E]">
+              All 5 Paper-I Subjects — Accuracy &amp; Score Breakdown
+            </h2>
+            <p className="text-xs text-[#5E5952] mt-0.5">
+              Cumulative accuracy and net Paper-I score (+2.00 correct, −0.67 incorrect) per
+              syllabus subject.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+            {progress.subjectStats.filter((s) => s.attempted > 0).length} / 5 subjects attempted
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {progress.subjectStats.map((stat) => {
+            const meta = getSubjectMeta(stat.subject);
+            const hasAttempts = stat.attempted > 0;
+            const completedDays = progress.subjectCompletedDays[stat.subject] ?? 0;
+            const summariesForSubject = progress.subjectDaySummaries[stat.subject] ?? {};
+            let nextDay = 1;
+            for (let d = 1; d <= 50; d += 1) {
+              if (summariesForSubject[d]?.status === 'In progress') {
+                nextDay = d;
+                break;
+              }
+              if ((summariesForSubject[d]?.status ?? 'Not started') === 'Not started') {
+                nextDay = d;
+                break;
+              }
+            }
+            const netLabel =
+              stat.netScore > 0
+                ? `+${stat.netScore.toFixed(2)}`
+                : stat.netScore < 0
+                  ? stat.netScore.toFixed(2)
+                  : '0.00';
+
+            return (
+              <div
+                key={stat.subject}
+                className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 flex flex-col justify-between gap-3.5"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <SubjectBadge subject={stat.subject} compact />
+                    <span
+                      className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
+                        !hasAttempts
+                          ? 'text-[#78726A]'
+                          : stat.netScore < 0
+                            ? 'text-[#864427]'
+                            : 'text-[#254D34]'
+                      }`}
+                    >
+                      {hasAttempts ? `${netLabel} pts` : 'Not attempted'}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-[#23211E] leading-snug">{meta.name}</p>
+                    <span className="font-mono text-[11px] text-[#5E5952] tabular-nums shrink-0">
+                      {completedDays}/50 days
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between text-xs font-mono tabular-nums">
+                      <span className="text-[#5E5952]">
+                        {stat.correct}/{stat.attempted} correct
+                        {stat.incorrect > 0 ? ` · ${stat.incorrect} wrong` : ''}
+                      </span>
+                      <span className="font-semibold text-[#23211E]">
+                        {hasAttempts ? `${stat.accuracyPct}%` : '—'}
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-[#EBE8E1] overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${hasAttempts ? stat.accuracyPct : 0}%`,
+                          backgroundColor: meta.accentHex,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-[#EFECE5] flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[#5E5952]">
+                    {!hasAttempts
+                      ? 'Start 50-day track'
+                      : stat.accuracyPct < 70
+                        ? 'Needs targeted drill'
+                        : 'Maintain accuracy'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDay(stat.subject, nextDay)}
+                    className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <span>Practice Day {nextDay}</span>
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -374,7 +502,10 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                       <p className="text-[11px] font-semibold text-[#264962] inline-flex items-center gap-1.5">
                         <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>
-                          NCERT {ch.ncertRef.class} {ch.ncertRef.subject}
+                          {ch.ncertRef.class.startsWith('Class')
+                            ? `NCERT ${ch.ncertRef.class}`
+                            : ch.ncertRef.class}{' '}
+                          {ch.ncertRef.subject}
                         </span>
                       </p>
                       <p className="text-sm font-medium text-[#23211E] leading-snug">
@@ -425,9 +556,13 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-[#23211E] truncate">{topic.topic}</p>
                     <p className="text-xs text-[#5E5952]">
-                      {topic.subject}
+                      {getSubjectMeta(topic.subject).shortName}
                       {topic.ncertRef
-                        ? ` · NCERT ${topic.ncertRef.class} ${topic.ncertRef.subject} (${topic.ncertRef.chapter})`
+                        ? ` · ${
+                            topic.ncertRef.class.startsWith('Class')
+                              ? `NCERT ${topic.ncertRef.class}`
+                              : topic.ncertRef.class
+                          } ${topic.ncertRef.subject} (${topic.ncertRef.chapter})`
                         : ''}
                     </p>
                   </div>
@@ -457,51 +592,57 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+            <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[#E6E2DA] text-[#5E5952] text-xs">
-                  <th className="py-2.5 pr-3 font-medium">Session</th>
-                  <th className="py-2.5 px-3 font-medium">Score</th>
-                  <th className="py-2.5 px-3 font-medium">Accuracy</th>
-                  <th className="py-2.5 px-3 font-medium hidden sm:table-cell">C / W / S</th>
-                  <th className="py-2.5 pl-3 font-medium text-right">Action</th>
+                  <th className="py-2.5 pr-2 font-medium">Session</th>
+                  <th className="py-2.5 px-2 font-medium">Score</th>
+                  <th className="py-2.5 px-2 font-medium">Acc.</th>
+                  <th className="py-2.5 px-2 font-medium hidden xl:table-cell">C/W/S</th>
+                  <th className="py-2.5 pl-2 font-medium text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F3F1EC]">
-                {[...attempts].reverse().map((att) => (
-                  <tr key={att.id} className="hover:bg-[#FAF9F6]">
-                    <td className="py-3 pr-3">
-                      <p className="font-mono font-semibold text-[#23211E] tabular-nums">
-                        Day {String(att.day).padStart(2, '0')} · #{att.attemptNumber}
-                      </p>
-                      <p className="text-[11px] text-[#5E5952]">
-                        {new Date(att.submittedAt).toLocaleDateString()}
-                      </p>
-                    </td>
+                {[...attempts].reverse().map((att) => {
+                  const attSubj = att.practiceSubject ?? 'general-science';
+                  const subjShort = getSubjectMeta(attSubj).shortName;
+                  return (
+                    <tr key={att.id} className="hover:bg-[#FAF9F6]">
+                      <td className="py-3 pr-2">
+                        <p className="font-mono font-semibold text-[#23211E] tabular-nums leading-snug">
+                          {att.day === 0
+                            ? `${subjShort} · #${att.attemptNumber}`
+                            : `${subjShort} · D${String(att.day).padStart(2, '0')} · #${att.attemptNumber}`}
+                        </p>
+                        <p className="text-[11px] text-[#5E5952]">
+                          {new Date(att.submittedAt).toLocaleDateString()}
+                        </p>
+                      </td>
                     <td
-                      className={`py-3 px-3 font-mono font-semibold tabular-nums ${
+                      className={`py-3 px-2 font-mono font-semibold tabular-nums whitespace-nowrap ${
                         att.score < 0 ? 'text-[#864427]' : 'text-[#254D34]'
                       }`}
                     >
                       {att.score.toFixed(2)}/{att.maxScore}
                     </td>
-                    <td className="py-3 px-3 font-mono text-[#23211E] tabular-nums">
+                    <td className="py-3 px-2 font-mono text-[#23211E] tabular-nums whitespace-nowrap">
                       {att.accuracyPct}%
                     </td>
-                    <td className="py-3 px-3 font-mono text-[#5E5952] tabular-nums hidden sm:table-cell">
-                      {att.correctCount} / {att.incorrectCount} / {att.unansweredCount}
+                    <td className="py-3 px-2 font-mono text-[#5E5952] tabular-nums whitespace-nowrap hidden xl:table-cell">
+                      {att.correctCount}/{att.incorrectCount}/{att.unansweredCount}
                     </td>
-                    <td className="py-3 pl-3 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onReviewAttempt(att)}
-                        className="min-h-[36px] px-3 py-1 rounded-lg bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
-                      >
-                        Review
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      <td className="py-3 pl-2 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onReviewAttempt(att)}
+                          className="min-h-[34px] px-3 py-1 rounded-lg bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
+                        >
+                          Review
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

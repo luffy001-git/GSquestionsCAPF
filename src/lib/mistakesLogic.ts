@@ -2,19 +2,20 @@ import type {
   MistakeBookmarkItem,
   MistakesDrillResult,
   OptionKey,
+  PaperOneSubjectSlug,
   QuestionRecord,
   QuestionReviewItem,
-  ScienceSubject,
   StoredQuizAttempt,
   StudyExtrasState,
 } from '../types/quiz';
+import { mapDifficultyToTier, normalizeSubjectSlug } from '../data/subjects';
 import { CAPF_CORRECT_MARKS, CAPF_NEGATIVE_PENALTY, CAPF_UNANSWERED_MARKS, round2 } from './scoring';
 import { formatNcertChapterLabel, resolveNcertRefForQuestion } from './ncertMapping';
 
 const STUDY_EXTRAS_STORAGE_KEY = 'knowmetry_study_extras_v1';
 
 export function extractNcertChapterLabel(referenceText: string): string {
-  if (!referenceText) return 'General NCERT Science';
+  if (!referenceText) return 'CAPF Paper-I Reference';
 
   const classMatch = referenceText.match(/NCERT\s+Class\s+([IVX]+|\d+)/i);
   const chMatch = referenceText.match(/Ch\.?\s*(\d+)/i);
@@ -26,7 +27,7 @@ export function extractNcertChapterLabel(referenceText: string): string {
     return `NCERT Class ${classMatch[1].toUpperCase()}`;
   }
   const trimmed = referenceText.split(/[;—-]/)[0]?.trim();
-  return trimmed && trimmed.length <= 44 ? trimmed : 'NCERT General Science';
+  return trimmed && trimmed.length <= 44 ? trimmed : 'CAPF Paper-I Reference';
 }
 
 export function loadStudyExtras(): StudyExtrasState {
@@ -134,11 +135,12 @@ export interface CompactAttemptInput {
   day: number;
   answers: Record<string, OptionKey | null>;
   submittedAt: string;
+  practiceSubject?: PaperOneSubjectSlug;
 }
 
 export function aggregateMistakesAndBookmarks(
   allQuestions: QuestionRecord[],
-  attempts: Array<Pick<StoredQuizAttempt, 'day' | 'answers' | 'submittedAt'>>,
+  attempts: Array<Pick<StoredQuizAttempt, 'day' | 'answers' | 'submittedAt'> & { practiceSubject?: PaperOneSubjectSlug }>,
   extras: StudyExtrasState
 ): MistakeBookmarkItem[] {
   const questionMap = new Map<string, QuestionRecord>();
@@ -150,7 +152,8 @@ export function aggregateMistakesAndBookmarks(
     (a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
   );
 
-  const submittedDays = new Set<number>();
+  const submittedSubjectDays = new Set<string>();
+  const submittedQuestionIds = new Set<string>();
   const wrongStats = new Map<
     string,
     {
@@ -163,10 +166,15 @@ export function aggregateMistakesAndBookmarks(
   >();
 
   for (const att of sortedAttempts) {
-    submittedDays.add(att.day);
-    const dayQuestions = allQuestions.filter((q) => q.day === att.day);
-    for (const q of dayQuestions) {
-      const picked = att.answers?.[q.id] ?? null;
+    let inferredSubject: PaperOneSubjectSlug | null = att.practiceSubject ?? null;
+    for (const [qId, rawPicked] of Object.entries(att.answers ?? {})) {
+      const q = questionMap.get(qId);
+      if (!q) continue;
+      if (!inferredSubject) {
+        inferredSubject = normalizeSubjectSlug(q.subject);
+      }
+      submittedQuestionIds.add(q.id);
+      const picked = rawPicked ?? null;
       if (picked !== 'A' && picked !== 'B' && picked !== 'C' && picked !== 'D') {
         continue;
       }
@@ -187,6 +195,9 @@ export function aggregateMistakesAndBookmarks(
           lastAttemptedAt: att.submittedAt,
         });
       }
+    }
+    if (att.day >= 1) {
+      submittedSubjectDays.add(`${inferredSubject ?? 'general-science'}::${att.day}`);
     }
   }
 
@@ -216,18 +227,23 @@ export function aggregateMistakesAndBookmarks(
       isWrong && (masteredExplicitlyAfterLastWrong || stats?.latestOutcomeCorrect)
     );
     const isActiveMistake = isWrong && !isMastered;
-    const solutionUnlocked = submittedDays.has(q.day);
+    const normalizedSubj = normalizeSubjectSlug(q.subject);
+    const solutionUnlocked =
+      submittedSubjectDays.has(`${normalizedSubj}::${q.day}`) || submittedQuestionIds.has(q.id);
     const ncertRef = resolveNcertRefForQuestion(q);
 
     items.push({
       questionId: q.id,
       day: q.day,
       order: q.order,
-      subject: q.subject,
+      subject: normalizeSubjectSlug(q.subject),
+      subtopic: q.subtopic,
       topic: q.topic,
       difficulty: q.difficulty,
+      difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
+      pyqYear: q.pyqYear ?? q.sourceYear,
       sourceReference: q.sourceReference,
       referenceText: q.audit.referenceText,
       ncertRef,
@@ -264,7 +280,7 @@ export function filterMistakeBookmarkItems(
   items: MistakeBookmarkItem[],
   filters: {
     tab: MistakeFilterTab;
-    subject: ScienceSubject | '';
+    subject: PaperOneSubjectSlug | '';
     ncertChapter: string;
   }
 ): MistakeBookmarkItem[] {
@@ -315,11 +331,14 @@ export function gradeMistakesDrillSession(
     return {
       questionId: q.id,
       order: idx + 1,
-      subject: q.subject,
+      subject: normalizeSubjectSlug(q.subject),
+      subtopic: q.subtopic,
       topic: q.topic,
       difficulty: q.difficulty,
+      difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
+      pyqYear: q.pyqYear ?? q.sourceYear,
       sourceReference: q.sourceReference,
       verificationStatus: q.verificationStatus,
       referenceText: q.audit.referenceText,

@@ -1,180 +1,145 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
-  BookOpen,
   CheckCircle2,
-  ChevronRight,
   Clock,
-  Lock,
-  ShieldCheck,
   Sparkles,
-  X,
 } from 'lucide-react';
+import { PAPER_ONE_SUBJECTS, getSubjectMeta } from '../data/subjects';
 import type {
-  BankSummaryResponse,
   DayCurriculumBlueprint,
+  PaperOneSubjectSlug,
   UserProgressMetrics,
 } from '../types/quiz';
 
 interface CalendarViewProps {
+  activeSubject: PaperOneSubjectSlug;
+  onSelectSubject: (subject: PaperOneSubjectSlug) => void;
   blueprints: DayCurriculumBlueprint[];
   loading?: boolean;
-  bankSummary: BankSummaryResponse | null;
   progress: UserProgressMetrics;
-  onOpenDay: (day: number) => void;
-  onOpenAuditLog: () => void;
+  onOpenDay: (subject: PaperOneSubjectSlug, day: number) => void;
 }
 
-type DayFilter = 'all' | 'ready' | 'in_progress' | 'completed' | 'pending';
-
-const POLICY_BANNER_DISMISSED_KEY = 'knowmetry_policy_banner_dismissed_v1';
-
-function readPolicyBannerDismissed(): boolean {
-  try {
-    return window.localStorage.getItem(POLICY_BANNER_DISMISSED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writePolicyBannerDismissed(): void {
-  try {
-    window.localStorage.setItem(POLICY_BANNER_DISMISSED_KEY, '1');
-  } catch {
-    // Ignore storage quota or private-mode errors
-  }
-}
+type DayFilter = 'all' | 'not_started' | 'in_progress' | 'completed';
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
+  activeSubject,
+  onSelectSubject,
   blueprints,
   loading = false,
-  bankSummary,
   progress,
   onOpenDay,
-  onOpenAuditLog,
 }) => {
   const [filter, setFilter] = useState<DayFilter>('all');
-  const [selectedPendingDay, setSelectedPendingDay] = useState<DayCurriculumBlueprint | null>(null);
-  const [policyDismissed, setPolicyDismissed] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? readPolicyBannerDismissed() : false
+
+  const activeSubjectMeta = getSubjectMeta(activeSubject);
+  const subjectDaySummaries = progress.subjectDaySummaries[activeSubject] ?? {};
+  const subjectCompletedCount = progress.subjectCompletedDays[activeSubject] ?? 0;
+  const subjectInProgressCount = progress.subjectInProgressDays[activeSubject] ?? 0;
+
+  const totalCompletedAcrossSubjects = useMemo(
+    () =>
+      Object.values(progress.subjectCompletedDays).reduce((acc, count) => acc + count, 0),
+    [progress.subjectCompletedDays]
   );
-  const [showPolicyModal, setShowPolicyModal] = useState(false);
-
-  useEffect(() => {
-    if (!showPolicyModal) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setShowPolicyModal(false);
-      }
-    };
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [showPolicyModal]);
-
-  const handleDismissPolicy = () => {
-    setPolicyDismissed(true);
-    writePolicyBannerDismissed();
-  };
 
   const recommendedDay = useMemo(() => {
-    // Prefer an in-progress ready day, then first uncompleted ready day, else Day 1
     const inProg = blueprints.find(
-      (b) => b.status === 'Ready' && progress.daySummaries[b.day]?.status === 'In progress'
+      (b) => subjectDaySummaries[b.day]?.status === 'In progress'
     );
     if (inProg) return inProg.day;
     const nextUnstarted = blueprints.find(
-      (b) => b.status === 'Ready' && progress.daySummaries[b.day]?.status === 'Not started'
+      (b) => (subjectDaySummaries[b.day]?.status ?? 'Not started') === 'Not started'
     );
     if (nextUnstarted) return nextUnstarted.day;
     return 1;
-  }, [blueprints, progress.daySummaries]);
+  }, [blueprints, subjectDaySummaries]);
 
-  const recommendedStatus = progress.daySummaries[recommendedDay]?.status ?? 'Not started';
+  const recommendedStatus = subjectDaySummaries[recommendedDay]?.status ?? 'Not started';
+
+  const statusCounts = useMemo(() => {
+    let completed = 0;
+    let inProgress = 0;
+    let notStarted = 0;
+    for (const bp of blueprints) {
+      const st = subjectDaySummaries[bp.day]?.status ?? 'Not started';
+      if (st === 'Completed') completed += 1;
+      else if (st === 'In progress') inProgress += 1;
+      else notStarted += 1;
+    }
+    return { completed, inProgress, notStarted };
+  }, [blueprints, subjectDaySummaries]);
 
   const filteredBlueprints = useMemo(() => {
     return blueprints.filter((bp) => {
-      const summary = progress.daySummaries[bp.day];
-      if (filter === 'ready') return bp.status === 'Ready';
-      if (filter === 'pending') return bp.status === 'Pending Audit';
-      if (filter === 'in_progress') return summary?.status === 'In progress';
-      if (filter === 'completed') return summary?.status === 'Completed';
+      const status = subjectDaySummaries[bp.day]?.status ?? 'Not started';
+      if (filter === 'not_started') return status === 'Not started';
+      if (filter === 'in_progress') return status === 'In progress';
+      if (filter === 'completed') return status === 'Completed';
       return true;
     });
-  }, [blueprints, filter, progress.daySummaries]);
-
-  const readyCount = bankSummary?.readyDaysCount ?? 10;
-  const verifiedQuestions = bankSummary?.verifiedQuestionsCount ?? 200;
-  const totalSlots = bankSummary?.totalTargetSlots ?? 1000;
+  }, [blueprints, filter, subjectDaySummaries]);
 
   return (
-    <div className="space-y-5 sm:space-y-8 pb-12">
+    <div className="space-y-5 sm:space-y-7 pb-12">
       {/* Editorial Hero Section */}
       <section className="pt-0 sm:pt-3">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3.5 sm:gap-6 pb-4 sm:pb-7 border-b border-[#E6E2DA]">
           <div className="max-w-2xl space-y-1.5 sm:space-y-3">
-            <p className="text-[11px] sm:text-sm text-[#5E5952] tracking-normal">
-              UPSC CAPF (AC) Paper I <span aria-hidden="true">·</span> General Science Only{' '}
-              <span aria-hidden="true">·</span> 50 Days × 20 Questions
+            <p className="text-[11px] sm:text-sm font-medium text-[#5E5952] tracking-normal">
+              UPSC CAPF (AC) Paper I <span aria-hidden="true">·</span> 50 Days × 20 Questions
             </p>
             <h1 className="font-display text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-[#23211E] leading-[1.15]">
-              Fifty-Day General Science PYQ Challenge
+              Fifty-Day PYQ Challenge
             </h1>
-            <p className="text-xs sm:text-base text-[#5E5952] leading-relaxed max-w-xl line-clamp-2 sm:line-clamp-none">
-              One subject, twenty difficulty-graded questions every day, audited against UPSC CAPF
-              papers and NCERT science textbooks. Server-scored using the official Paper-I marking
-              rule (+2.00 correct, −0.67 incorrect, 0 unattempted).
+            <p className="text-xs sm:text-base text-[#5E5952] leading-relaxed max-w-2xl">
+              All five Paper-I subjects, twenty difficulty-graded questions every day, audited
+              against official UPSC CAPF papers and NCERT textbooks. Server-scored using the
+              official Paper-I marking rule (+2.00 correct, −0.67 incorrect, 0 unattempted).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenDay(recommendedDay)}
+              onClick={() => onOpenDay(activeSubject, recommendedDay)}
               className="min-h-[42px] sm:min-h-[46px] px-4 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] active:scale-[0.99] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <span>
                 {recommendedStatus === 'In progress'
-                  ? `Resume Day ${recommendedDay}`
+                  ? `Resume ${activeSubjectMeta.shortName} · Day ${recommendedDay}`
                   : recommendedStatus === 'Completed'
-                    ? `Revisit Day ${recommendedDay}`
-                    : `Start Day ${recommendedDay}`}
+                    ? `Revisit ${activeSubjectMeta.shortName} · Day ${recommendedDay}`
+                    : `Start ${activeSubjectMeta.shortName} · Day ${recommendedDay}`}
               </span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAuditLog}
-              className="min-h-[42px] sm:min-h-[46px] px-3.5 sm:px-4 py-2 sm:py-2.5 rounded-xl bg-white border border-[#E6E2DA] text-[#23211E] text-xs sm:text-sm font-medium hover:bg-[#F3F1EC] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              <BookOpen className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
-              <span>Bank Audit Log</span>
             </button>
           </div>
         </div>
 
-        {/* Quiet 4-column typographic summary strip (compact on mobile so Day cards stay above the fold) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-2.5 sm:gap-y-5 gap-x-4 sm:gap-x-6 py-3.5 sm:py-6 border-b border-[#E6E2DA]">
+        {/* Quiet 4-Column Learner Progress Strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-2.5 sm:gap-y-5 gap-x-4 sm:gap-x-6 py-3 sm:py-5 border-b border-[#E6E2DA]">
           <div>
-            <p className="text-[11px] sm:text-xs text-[#5E5952]">Verified Question Bank</p>
-            <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#23211E] tabular-nums">
-              {verifiedQuestions}
-              <span className="text-xs sm:text-sm font-normal text-[#878178]"> / {totalSlots}</span>
+            <p className="text-[11px] sm:text-xs text-[#5E5952] truncate">
+              {activeSubjectMeta.shortName} Days
+            </p>
+            <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#254D34] tabular-nums">
+              {subjectCompletedCount}
+              <span className="text-xs sm:text-sm font-normal text-[#878178]"> / 50</span>
             </p>
             <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
-              {readyCount} of 50 days audited &amp; active
+              {subjectInProgressCount > 0
+                ? `${subjectInProgressCount} in progress`
+                : '50-day syllabus track'}
             </p>
           </div>
 
           <div>
-            <p className="text-[11px] sm:text-xs text-[#5E5952]">Days Completed</p>
-            <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#254D34] tabular-nums">
-              {progress.completedDaysCount}
-              <span className="text-xs sm:text-sm font-normal text-[#878178]"> / 50</span>
+            <p className="text-[11px] sm:text-xs text-[#5E5952]">All 5 Subjects</p>
+            <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#23211E] tabular-nums">
+              {totalCompletedAcrossSubjects}
+              <span className="text-xs sm:text-sm font-normal text-[#878178]"> / 250</span>
             </p>
             <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
               {progress.totalAttempts}{' '}
@@ -211,42 +176,71 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       </section>
 
-      {/* Compact 1-Line Dismissible Fact-Checking Policy Bar (taps open full policy modal) */}
-      {!policyDismissed && (
+      {/* Official 6-Subject Paper-I Switcher (Each Subject Has Its Own Full Day 01–50 Track) */}
+      <section aria-label="Paper-I Subject Switcher" className="space-y-3">
         <div
-          className="rounded-xl bg-[#EAF2F7] border border-[#C9DCE8] pl-3 pr-1.5 py-1 flex items-center justify-between gap-2"
-          role="region"
-          aria-label="Fact-checking policy notice"
+          className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 -mx-1 px-1"
+          role="tablist"
+          aria-label="Select UPSC CAPF Paper-I Subject"
         >
-          <button
-            type="button"
-            onClick={() => setShowPolicyModal(true)}
-            className="min-h-[34px] flex-1 min-w-0 flex items-center gap-2 text-left text-xs text-[#264962] hover:text-[#1A3548] cursor-pointer"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#264962]" aria-hidden="true" />
-            <span className="truncate">
-              <span className="font-semibold">Zero Invented PYQs Policy</span>
-              <span className="hidden sm:inline">
-                {' '}
-                · Days 1–{readyCount} ({verifiedQuestions} Qs) NCERT &amp; CAPF audited
-              </span>
-            </span>
-            <span className="inline-flex items-center gap-0.5 font-medium underline underline-offset-2 shrink-0 whitespace-nowrap ml-auto">
-              <span>Details</span>
-              <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDismissPolicy}
-            aria-label="Dismiss fact-checking policy notice"
-            className="min-h-[34px] min-w-[34px] rounded-lg text-[#264962]/80 hover:text-[#1A3548] hover:bg-white/60 flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
+          {PAPER_ONE_SUBJECTS.map((subj) => {
+            const completed = progress.subjectCompletedDays[subj.slug] ?? 0;
+            const isSelected = activeSubject === subj.slug;
+            return (
+              <button
+                key={subj.slug}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => {
+                  onSelectSubject(subj.slug);
+                  setFilter('all');
+                }}
+                className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  isSelected
+                    ? subj.activeTabClass
+                    : 'bg-white text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC] hover:text-[#23211E]'
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    isSelected ? 'bg-white/90' : subj.dotClass
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>{subj.shortName}</span>
+                <span className="font-mono text-[11px] opacity-80 tabular-nums">
+                  {completed}/50
+                </span>
+              </button>
+            );
+          })}
         </div>
-      )}
+
+        {/* Active Subject Syllabus Scope Strip */}
+        <div className="rounded-2xl bg-white border border-[#E6E2DA] px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold ${activeSubjectMeta.badgeClass}`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${activeSubjectMeta.dotClass}`}
+                  aria-hidden="true"
+                />
+                <span>{activeSubjectMeta.name}</span>
+              </span>
+              <span className="font-mono text-[11px] text-[#5E5952] tabular-nums">
+                50 Days × 20 Qs · Days 1–40 Topic-Wise · Days 41–50 Full Revision
+              </span>
+            </div>
+            <p className="text-xs text-[#5E5952] leading-relaxed hidden sm:block">
+              <span className="font-medium text-[#23211E]">Syllabus scope: </span>
+              {activeSubjectMeta.subtopics.join(' · ')}
+            </p>
+          </div>
+        </div>
+      </section>
 
       {/* 50-Day Calendar Section */}
       <section className="space-y-3.5 sm:space-y-5" aria-labelledby="calendar-heading">
@@ -256,15 +250,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               id="calendar-heading"
               className="font-display text-xl sm:text-2xl font-semibold text-[#23211E]"
             >
-              50-Day Study Calendar
+              {activeSubjectMeta.shortName} · 50-Day Study Plan
             </h2>
             <p className="text-xs sm:text-sm text-[#5E5952] mt-0.5 hidden sm:block">
-              Select any ready day to begin, resume, review explanations, or take an additional
-              scored attempt.
+              Select any day from Day 01 to Day 50 to practice, resume a saved draft, review
+              explanations, or retake for a higher score.
             </p>
           </div>
 
-          {/* Interactive segmented filter tabs (single row on desktop, horizontal scroll if narrow) */}
+          {/* Clean Status Filter Tabs */}
           <div
             className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] shrink-0 overflow-x-auto max-w-full"
             role="tablist"
@@ -272,11 +266,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           >
             {(
               [
-                { id: 'all', label: `All (50)` },
-                { id: 'ready', label: `Ready (${readyCount})` },
-                { id: 'in_progress', label: `In progress (${progress.inProgressDaysCount})` },
-                { id: 'completed', label: `Completed (${progress.completedDaysCount})` },
-                { id: 'pending', label: `Pending (${50 - readyCount})` },
+                { id: 'all', label: `All (${blueprints.length})` },
+                { id: 'not_started', label: `Not started (${statusCounts.notStarted})` },
+                { id: 'in_progress', label: `In progress (${statusCounts.inProgress})` },
+                { id: 'completed', label: `Completed (${statusCounts.completed})` },
               ] as Array<{ id: DayFilter; label: string }>
             ).map((tab) => (
               <button
@@ -297,44 +290,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </div>
 
-        {/* Pending Audit Syllabus Preview Banner if a pending day is clicked */}
-        {selectedPendingDay && (
-          <div className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-3">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs text-[#5E5952] font-mono tabular-nums">
-                  Day {String(selectedPendingDay.day).padStart(2, '0')} · 0 / 20 Questions Verified ·
-                  Pending Source Audit
-                </p>
-                <h3 className="font-display text-lg font-semibold text-[#23211E] mt-1">
-                  {selectedPendingDay.title}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPendingDay(null)}
-                className="min-h-[36px] px-3 py-1 text-xs font-medium text-[#5E5952] hover:text-[#23211E] rounded-lg border border-[#E6E2DA] cursor-pointer whitespace-nowrap"
-              >
-                Close
-              </button>
-            </div>
-            <p className="text-sm text-[#5E5952] leading-relaxed">
-              This daily slot is reserved in the 50-day General Science syllabus (Q1–5 Basic, Q6–12
-              Standard, Q13–17 Advanced, Q18–20 Challenging PYQ level). Questions for Day{' '}
-              {selectedPendingDay.day} will unlock only after independent verification against UPSC
-              CAPF papers and NCERT textbooks.
-            </p>
-            <div className="text-xs text-[#5E5952] pt-1">
-              <span className="font-medium text-[#23211E]">Planned Subjects: </span>
-              {selectedPendingDay.focusSubjects.join(' · ')}
-            </div>
-            <div className="text-xs text-[#5E5952]">
-              <span className="font-medium text-[#23211E]">Planned Topics: </span>
-              {selectedPendingDay.plannedTopics.join(' · ')}
-            </div>
-          </div>
-        )}
-
         {/* 50-Day Calendar Grid */}
         {loading && blueprints.length === 0 ? (
           <div
@@ -344,7 +299,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {Array.from({ length: 10 }, (_, idx) => (
               <div
                 key={idx}
-                className="rounded-2xl border border-[#E6E2DA] bg-white/70 p-4 min-h-[138px] flex flex-col justify-between"
+                className="rounded-2xl border border-[#E6E2DA] bg-white/70 p-4 min-h-[146px] flex flex-col justify-between"
               >
                 <div className="space-y-2">
                   <div className="h-3.5 w-14 rounded bg-[#EFECE5]" />
@@ -356,26 +311,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         ) : filteredBlueprints.length === 0 ? (
           <div className="rounded-2xl bg-white border border-[#E6E2DA] p-10 text-center space-y-2">
-            <p className="text-sm font-medium text-[#23211E]">No days match this filter yet.</p>
+            <p className="text-sm font-medium text-[#23211E]">
+              No {activeSubjectMeta.shortName} days match this filter yet.
+            </p>
             <p className="text-xs text-[#5E5952]">
-              Switch back to “All” or “Ready” to start a verified 20-question session.
+              Switch back to “All” to browse all 50 daily 20-question sessions for{' '}
+              {activeSubjectMeta.name}.
             </p>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
             {filteredBlueprints.map((bp) => {
-              const summary = progress.daySummaries[bp.day];
-              const isReady = bp.status === 'Ready';
+              const summary = subjectDaySummaries[bp.day];
               const status = summary?.status ?? 'Not started';
 
               let cardClasses =
                 'bg-white border-[#E6E2DA] hover:border-[#254D34]/40 hover:bg-[#FCFBF8]';
               let statusTextClass = 'text-[#5E5952]';
 
-              if (!isReady) {
-                cardClasses = 'bg-[#F3F1EC]/80 border-[#E6E2DA] hover:border-[#C9C3B8]';
-                statusTextClass = 'text-[#736D65]';
-              } else if (status === 'Completed') {
+              if (status === 'Completed') {
                 cardClasses = 'bg-[#EBF2EC] border-[#C8DACB] hover:border-[#254D34]/50';
                 statusTextClass = 'text-[#254D34]';
               } else if (status === 'In progress') {
@@ -383,22 +337,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 statusTextClass = 'text-[#4A3966]';
               }
 
+              const phaseLabel = bp.day >= 41 ? 'Full Revision Mock' : activeSubjectMeta.shortName;
+
               return (
                 <button
-                  key={bp.day}
+                  key={`${activeSubject}-${bp.day}`}
                   type="button"
-                  onClick={() => {
-                    if (isReady) {
-                      setSelectedPendingDay(null);
-                      onOpenDay(bp.day);
-                    } else {
-                      setSelectedPendingDay(bp);
-                    }
-                  }}
-                  aria-label={`Day ${bp.day}: ${bp.title}, ${
-                    isReady ? status : 'Pending Audit'
-                  }`}
-                  className={`text-left rounded-2xl border p-4 min-h-[138px] flex flex-col justify-between transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${cardClasses}`}
+                  onClick={() => onOpenDay(activeSubject, bp.day)}
+                  aria-label={`${activeSubjectMeta.shortName} Day ${bp.day}: ${bp.title}, ${status}`}
+                  className={`text-left rounded-2xl border p-3.5 sm:p-4 min-h-[146px] flex flex-col justify-between transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${cardClasses}`}
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -406,8 +353,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         Day {String(bp.day).padStart(2, '0')}
                       </span>
                       <span className="font-mono text-[11px] text-[#5E5952] tabular-nums">
-                        {isReady ? '20 Qs' : '0/20'}
+                        20 Qs
                       </span>
+                    </div>
+
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-[#5E5952]">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full shrink-0 ${activeSubjectMeta.dotClass}`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{phaseLabel}</span>
                     </div>
 
                     <p className="text-xs font-medium text-[#23211E] line-clamp-2 leading-snug">
@@ -415,21 +370,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     </p>
                   </div>
 
-                  <div className="pt-3 mt-2 border-t border-black/5 space-y-1">
-                    {!isReady ? (
-                      <div className={`flex items-center gap-1.5 text-[11px] font-medium ${statusTextClass}`}>
-                        <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>Pending audit</span>
-                      </div>
-                    ) : status === 'Completed' && summary?.latestAttempt ? (
+                  <div className="pt-2.5 mt-2 border-t border-black/5 space-y-1">
+                    {status === 'Completed' && summary?.latestAttempt ? (
                       <div className="space-y-0.5">
-                        <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${statusTextClass}`}>
+                        <div
+                          className={`flex items-center gap-1.5 text-[11px] font-semibold ${statusTextClass}`}
+                        >
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>Completed</span>
                         </div>
                         <p className="font-mono text-[11px] text-[#23211E] tabular-nums">
                           {summary.latestAttempt.score.toFixed(1)}/{summary.latestAttempt.maxScore}{' '}
-                          <span className="text-[#5E5952]">·</span> {summary.latestAttempt.accuracyPct}%
+                          <span className="text-[#5E5952]">·</span>{' '}
+                          {summary.latestAttempt.accuracyPct}%
                         </p>
                         {summary.attemptCount > 1 && (
                           <p className="text-[10px] text-[#5E5952]">
@@ -439,7 +392,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       </div>
                     ) : status === 'In progress' ? (
                       <div className="space-y-0.5">
-                        <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${statusTextClass}`}>
+                        <div
+                          className={`flex items-center gap-1.5 text-[11px] font-semibold ${statusTextClass}`}
+                        >
                           <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>In progress</span>
                         </div>
@@ -448,8 +403,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         </p>
                       </div>
                     ) : (
-                      <div className={`flex items-center gap-1.5 text-[11px] font-medium ${statusTextClass}`}>
-                        <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#878178]" aria-hidden="true" />
+                      <div
+                        className={`flex items-center gap-1.5 text-[11px] font-medium ${statusTextClass}`}
+                      >
+                        <Sparkles
+                          className="w-3.5 h-3.5 shrink-0 text-[#878178]"
+                          aria-hidden="true"
+                        />
                         <span>Not started</span>
                       </div>
                     )}
@@ -460,78 +420,6 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         )}
       </section>
-
-      {/* Fact-Checking Policy Modal */}
-      {showPolicyModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="fact-check-policy-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setShowPolicyModal(false);
-          }}
-        >
-          <div className="w-full max-w-lg rounded-2xl bg-white border border-[#E6E2DA] shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 bg-[#EAF2F7] border-b border-[#C9DCE8] flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-[#264962] inline-flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>Academic Verification Standard</span>
-                </p>
-                <h2
-                  id="fact-check-policy-title"
-                  className="font-display text-lg sm:text-xl font-semibold text-[#1A3548] leading-snug"
-                >
-                  Strict Fact-Checking Policy: Zero Invented PYQs
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPolicyModal(false)}
-                aria-label="Close fact-checking policy modal"
-                className="min-h-[40px] min-w-[40px] rounded-xl bg-white/80 border border-[#C9DCE8] text-[#264962] hover:bg-white flex items-center justify-center shrink-0 cursor-pointer"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <div className="p-5 sm:p-6 space-y-4 text-sm text-[#3F3B36] leading-relaxed">
-              <p>
-                Days 1–{readyCount} ({verifiedQuestions} questions) are independently audited
-                against UPSC CAPF (AC) Paper-I archives and NCERT Class VI–XII Science textbooks,
-                with exact NCERT chapter references attached to every explanation.
-              </p>
-              <p>
-                Days {readyCount + 1}–50 ({totalSlots - verifiedQuestions} slots) remain
-                transparently queued for source verification rather than being padded with
-                unverified or fabricated questions.
-              </p>
-
-              <div className="pt-3 border-t border-[#E6E2DA] flex flex-wrap items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShowPolicyModal(false)}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs sm:text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPolicyModal(false);
-                    onOpenAuditLog();
-                  }}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <BookOpen className="w-4 h-4" aria-hidden="true" />
-                  <span>Inspect Verification Registry</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

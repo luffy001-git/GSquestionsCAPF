@@ -8,7 +8,10 @@ import {
   MistakesDrillGradePayloadSchema,
   MistakesResolvePayloadSchema,
   NcertWeakChaptersPayloadSchema,
+  ReviewPayloadSchema,
   SlidingWindowRateLimiter,
+  SubjectPracticeGradePayloadSchema,
+  SubjectSlugParamSchema,
   createBasicBotProtectionMiddleware,
   createSecurityHeadersMiddleware,
   extractClientKey,
@@ -187,18 +190,24 @@ test('Strict Zod schemas reject unexpected fields, oversized queries, and invali
     false
   );
 
-  // Audit log query rejects unallowlisted subjects/sources and overly long search strings
+  // Audit log query accepts canonical Paper-I subject slugs and rejects invalid values
   assert.equal(
     AuditLogQuerySchema.safeParse({
-      subject: 'Physics',
+      subject: 'polity-economy',
       source: 'Exact PYQ',
-      day: '3',
+      day: '11',
     }).success,
     true
   );
   assert.equal(
     AuditLogQuerySchema.safeParse({
-      subject: 'Polity',
+      subject: 'general-science',
+    }).success,
+    true
+  );
+  assert.equal(
+    AuditLogQuerySchema.safeParse({
+      subject: 'nonexistent-subject',
     }).success,
     false
   );
@@ -211,6 +220,45 @@ test('Strict Zod schemas reject unexpected fields, oversized queries, and invali
   assert.equal(
     AuditLogQuerySchema.safeParse({
       q: 'a'.repeat(81),
+    }).success,
+    false
+  );
+
+  // Subject Practice & Review schemas enforce strict allowlists
+  assert.equal(SubjectSlugParamSchema.safeParse('mental-ability').success, true);
+  assert.equal(SubjectSlugParamSchema.safeParse('geography').success, true);
+  assert.equal(SubjectSlugParamSchema.safeParse('invalid').success, false);
+
+  assert.equal(
+    SubjectPracticeGradePayloadSchema.safeParse({
+      subject: 'polity-economy',
+      questionIds: ['CAPF-D11-Q01'],
+      answers: { 'CAPF-D11-Q01': 'A' },
+    }).success,
+    true
+  );
+  assert.equal(
+    SubjectPracticeGradePayloadSchema.safeParse({
+      subject: 'polity-economy',
+      questionIds: [],
+      answers: {},
+    }).success,
+    false
+  );
+
+  assert.equal(
+    ReviewPayloadSchema.safeParse({
+      day: 0,
+      practiceSubject: 'history',
+      questionIds: ['CAPF-D11-Q02'],
+      answers: { 'CAPF-D11-Q02': 'C' },
+    }).success,
+    true
+  );
+  assert.equal(
+    ReviewPayloadSchema.safeParse({
+      day: 51,
+      answers: {},
     }).success,
     false
   );

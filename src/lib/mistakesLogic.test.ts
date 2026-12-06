@@ -145,3 +145,26 @@ test('gradeMistakesDrillSession + applyDrillMasteryToExtras marks corrected mist
   extras = toggleMasteredInExtras(extras, q1.id);
   assert.equal(extras.masteredMistakeIds.includes(q1.id), false);
 });
+
+test('aggregateMistakesAndBookmarks captures mistakes from Subject Practice (day 0) sessions', () => {
+  const polityQ = ALL_VERIFIED_QUESTIONS.find((q) => q.subject === 'polity-economy')!;
+  const wrongPick: OptionKey = polityQ.correctOption === 'A' ? 'B' : 'A';
+
+  const items = aggregateMistakesAndBookmarks(
+    ALL_VERIFIED_QUESTIONS,
+    [
+      {
+        day: 0,
+        answers: { [polityQ.id]: wrongPick },
+        submittedAt: '2026-12-06T09:00:00.000Z',
+      },
+    ],
+    { bookmarkedIds: [], masteredMistakeIds: [], masteredAt: {} }
+  );
+
+  assert.equal(items.length, 1);
+  assert.equal(items[0].questionId, polityQ.id);
+  assert.equal(items[0].subject, 'polity-economy');
+  assert.equal(items[0].isActiveMistake, true);
+  assert.equal(items[0].solutionUnlocked, true);
+});

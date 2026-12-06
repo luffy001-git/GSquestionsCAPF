@@ -1,4 +1,4 @@
-import type { QuestionRecord } from '../../types/quiz';
+import type { LegacyQuestionSeed } from '../../types/quiz';
 
 const AUDIT_DATE = '2026-12-03';
 
@@ -13,7 +13,7 @@ function makeAudit(referenceText: string) {
   };
 }
 
-export const DAYS_09_10_QUESTIONS: QuestionRecord[] = [
+export const DAYS_09_10_QUESTIONS: LegacyQuestionSeed[] = [
   // =========================================================================
   // DAY 9: Optical Instruments, Everyday Molecules & Microbes (Q1-Q20)
   // =========================================================================

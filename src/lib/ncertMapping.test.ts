@@ -9,17 +9,18 @@ import {
   resolveNcertRefForQuestion,
 } from './ncertMapping';
 
-test('every verified question resolves to a structured NcertRef with Class, Subject, and Chapter title', () => {
-  assert.ok(ALL_VERIFIED_QUESTIONS.length >= 200);
+test('every verified question resolves to a structured NcertRef across all 5 Paper-I subjects', () => {
+  assert.equal(ALL_VERIFIED_QUESTIONS.length, 5000);
 
   for (const q of ALL_VERIFIED_QUESTIONS) {
     const ref = resolveNcertRefForQuestion(q);
-    assert.match(ref.class, /^Class (VI|VII|VIII|IX|X|XI|XII)$/, `Invalid class for ${q.id}`);
-    assert.ok(
-      ['Science', 'Physics', 'Chemistry', 'Biology'].includes(ref.subject),
-      `Unexpected NCERT subject "${ref.subject}" for ${q.id}`
+    assert.match(
+      ref.class,
+      /^(Class (VI|VII|VIII|IX|X|XI|XII)|CAPF Paper I)$/,
+      `Invalid class "${ref.class}" for ${q.id}`
     );
-    assert.match(ref.chapter, /^Ch\.\s*\d+\s*—\s*.+/, `Expected full chapter title for ${q.id}, got "${ref.chapter}"`);
+    assert.ok(ref.subject.trim().length >= 3, `Expected descriptive subject for ${q.id}`);
+    assert.ok(ref.chapter.trim().length >= 3, `Expected non-empty chapter for ${q.id}`);
   }
 
   // Spot check Day 2 Q1 (Light — Reflection and Refraction)

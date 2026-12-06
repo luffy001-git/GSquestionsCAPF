@@ -18,12 +18,16 @@ import type {
   DayCurriculumBlueprint,
   GradedQuizResult,
   OptionKey,
+  PaperOneSubjectSlug,
   PublicQuestion,
   StoredQuizAttempt,
 } from '../types/quiz';
+import { getSubjectMeta } from '../data/subjects';
+import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
 import { QuizReviewView } from './QuizReviewView';
 
 interface QuizSessionViewProps {
+  subject: PaperOneSubjectSlug;
   day: number;
   blueprint: DayCurriculumBlueprint | null;
   questions: PublicQuestion[];
@@ -33,8 +37,14 @@ interface QuizSessionViewProps {
   dayAttempts: StoredQuizAttempt[];
   initialReviewAttempt?: StoredQuizAttempt | null;
   onConsumeInitialReviewAttempt?: () => void;
-  onSaveDraft: (day: number, answers: Record<string, OptionKey | null>, currentIndex: number) => void;
+  onSaveDraft: (
+    subject: PaperOneSubjectSlug,
+    day: number,
+    answers: Record<string, OptionKey | null>,
+    currentIndex: number
+  ) => void;
   onSubmitQuiz: (
+    subject: PaperOneSubjectSlug,
     day: number,
     answers: Record<string, OptionKey | null>
   ) => Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }>;
@@ -48,6 +58,7 @@ interface QuizSessionViewProps {
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
 
 export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
+  subject,
   day,
   blueprint,
   questions,
@@ -65,6 +76,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   bookmarkedIds = [],
   onToggleBookmark,
 }) => {
+  const subjectMeta = getSubjectMeta(subject);
+  const sessionTitle =
+    blueprint?.title ?? `${subjectMeta.shortName} · Day ${String(day).padStart(2, '0')} Session`;
   // Modes: 'overview' (when day already has historical attempts and no active retake), 'active', 'review'
   const [mode, setMode] = useState<'overview' | 'active' | 'review'>('active');
   const [answers, setAnswers] = useState<Record<string, OptionKey | null>>({});
@@ -94,7 +108,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
   // Direct Attempt Review Routing (e.g. clicking "Review" on a past attempt in Progress)
   useEffect(() => {
-    if (!initialReviewAttempt || initialReviewAttempt.day !== day) return;
+    if (!initialReviewAttempt) return;
+    const attSubject = initialReviewAttempt.practiceSubject ?? 'general-science';
+    const matchesTarget = initialReviewAttempt.day === day && attSubject === subject;
+    if (!matchesTarget) return;
 
     let cancelled = false;
     const targetAttempt = initialReviewAttempt;
@@ -128,11 +145,15 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialReviewAttempt, day]);
+  }, [initialReviewAttempt, day, subject]);
 
-  // Sync mode and draft when day changes (skipping reset when a direct attempt review is pending for this day)
+  // Sync mode and draft when subject or day changes
   useEffect(() => {
-    if (initialReviewAttempt && initialReviewAttempt.day === day) {
+    if (
+      initialReviewAttempt &&
+      initialReviewAttempt.day === day &&
+      (initialReviewAttempt.practiceSubject ?? 'general-science') === subject
+    ) {
       return;
     }
 
@@ -155,9 +176,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       setCurrentIndex(0);
       setMode('active');
     }
-    // Intentionally triggered when switching day or initial data arrives
+    // Intentionally triggered when switching subject or day target
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [day]);
+  }, [day, subject]);
 
   // If draft finishes loading asynchronously from Firestore for this day while in active mode
   useEffect(() => {
@@ -184,21 +205,21 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const handleSelectOption = (questionId: string, option: OptionKey) => {
     const next = { ...answers, [questionId]: option };
     setAnswers(next);
-    onSaveDraft(day, next, currentIndex);
+    onSaveDraft(subject, day, next, currentIndex);
   };
 
   const handleClearOption = (questionId: string) => {
     const next = { ...answers };
     delete next[questionId];
     setAnswers(next);
-    onSaveDraft(day, next, currentIndex);
+    onSaveDraft(subject, day, next, currentIndex);
   };
 
   const handleNavigate = (nextIdx: number) => {
     const bounded = Math.max(0, Math.min(questions.length - 1, nextIdx));
     setCurrentIndex(bounded);
     if (Object.keys(answers).length > 0) {
-      onSaveDraft(day, answers, bounded);
+      onSaveDraft(subject, day, answers, bounded);
     }
     setShowPaletteDrawer(false);
   };
@@ -207,7 +228,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const { graded, attempt } = await onSubmitQuiz(day, answers);
+      const { graded, attempt } = await onSubmitQuiz(subject, day, answers);
       setShowConfirmModal(false);
       setActiveReview({ result: graded, attempt });
       setMode('review');
@@ -244,14 +265,21 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setMode('active');
   };
 
-  // Direct attempt review loading state (prevents flashing Day Overview when routing from Progress)
-  if (directReviewAttempt || (initialReviewAttempt && initialReviewAttempt.day === day)) {
+  // Direct attempt review loading state
+  if (
+    directReviewAttempt ||
+    (initialReviewAttempt &&
+      initialReviewAttempt.day === day &&
+      (initialReviewAttempt.practiceSubject ?? 'general-science') === subject)
+  ) {
     const target = directReviewAttempt ?? initialReviewAttempt;
+    const reviewHeading =
+      target?.day === 0
+        ? `${target.sessionLabel ?? subjectMeta.name} · Attempt #${target.attemptNumber}`
+        : `${subjectMeta.shortName} · Day ${String(day).padStart(2, '0')} · Attempt #${target?.attemptNumber ?? 1}`;
     return (
       <div className="py-16 text-center space-y-3">
-        <p className="font-display text-xl text-[#23211E]">
-          Loading Day {String(day).padStart(2, '0')} · Attempt #{target?.attemptNumber ?? 1} Review…
-        </p>
+        <p className="font-display text-xl text-[#23211E]">Loading {reviewHeading} Review…</p>
         <p className="text-sm text-[#5E5952]">
           Preparing your question-by-question explanations and NCERT references.
         </p>
@@ -259,12 +287,17 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     );
   }
 
-  // Review Mode (renders immediately once activeReview is ready, even before draft questions reload)
+  // Review Mode
   if (mode === 'review' && activeReview) {
     return (
       <QuizReviewView
         result={activeReview.result}
-        dayTitle={blueprint?.title ?? `Day ${String(day).padStart(2, '0')} General Science`}
+        dayTitle={
+          blueprint?.title ??
+          activeReview.result.sessionLabel ??
+          activeReview.attempt?.sessionLabel ??
+          sessionTitle
+        }
         attemptMeta={
           activeReview.attempt
             ? {
@@ -289,10 +322,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     return (
       <div className="py-16 text-center space-y-3">
         <p className="font-display text-xl text-[#23211E]">
-          Loading Day {String(day).padStart(2, '0')} verified questions…
+          Loading {subjectMeta.shortName} · Day {String(day).padStart(2, '0')}…
         </p>
         <p className="text-sm text-[#5E5952]">
-          Fetching 20 audited General Science questions from the server.
+          Preparing 20 difficulty-graded UPSC CAPF Paper-I questions.
         </p>
       </div>
     );
@@ -302,11 +335,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     return (
       <div className="max-w-xl mx-auto my-10 rounded-2xl bg-white border border-[#E6E2DA] p-8 space-y-4">
         <h1 className="font-display text-2xl font-semibold text-[#23211E]">
-          Day {String(day).padStart(2, '0')} Unavailable
+          {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Unavailable
         </h1>
         <p className="text-sm text-[#5E5952] leading-relaxed">
-          {error ||
-            'This day is currently pending independent source verification and cannot be started yet.'}
+          {error || 'Unable to load questions for this session right now. Please try again.'}
         </p>
         <button
           type="button"
@@ -338,13 +370,14 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             <p className="text-xs text-[#254D34] font-medium inline-flex items-center gap-1.5">
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               <span>
-                Day {String(day).padStart(2, '0')} Completed · {dayAttempts.length}{' '}
-                {dayAttempts.length === 1 ? 'Attempt' : 'Attempts'} Recorded · Best Score{' '}
-                {bestScore.toFixed(2)}/40
+                {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Completed ·{' '}
+                {dayAttempts.length} {dayAttempts.length === 1 ? 'Attempt' : 'Attempts'} Recorded ·
+                Best Score {bestScore.toFixed(2)}/40
               </span>
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
-              {blueprint.title}
+              {blueprint?.title ??
+                `${subjectMeta.shortName} · Day ${String(day).padStart(2, '0')} Session`}
             </h1>
             <p className="text-sm text-[#5E5952]">
               Revisit any completed attempt below to inspect detailed explanations, or start a fresh
@@ -381,7 +414,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           <div className="space-y-3 pt-2">
             <h2 className="text-xs font-semibold text-[#5E5952] inline-flex items-center gap-1.5">
               <History className="w-4 h-4" aria-hidden="true" />
-              <span>Attempt History for Day {day}</span>
+              <span>
+                Attempt History for {subjectMeta.shortName} · Day {day}
+              </span>
             </h2>
 
             <div className="divide-y divide-[#E6E2DA] border border-[#E6E2DA] rounded-xl overflow-hidden">
@@ -433,7 +468,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           </button>
           <div className="min-w-0 flex-1 space-y-0.5">
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 font-mono text-[11px] sm:text-xs text-[#5E5952] tabular-nums">
-              <span className="shrink-0 whitespace-nowrap">
+              <span className="truncate">
+                <span className="hidden sm:inline">{subjectMeta.shortName} · </span>
                 <span className="sm:hidden">D</span>
                 <span className="hidden sm:inline">Day </span>
                 {String(day).padStart(2, '0')} ·{' '}
@@ -452,7 +488,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               </span>
             </div>
             <h1 className="font-display text-sm sm:text-lg font-semibold text-[#23211E] truncate">
-              {blueprint.title}
+              {sessionTitle}
             </h1>
           </div>
         </div>
@@ -498,17 +534,27 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         <div className="lg:col-span-8 space-y-5">
           {currentQuestion && (
             <article className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-8 space-y-6">
-              {/* Quiet unboxed metadata line + bookmark toggle */}
+              {/* Subject + Difficulty badges & bookmark toggle */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E5952]">
-                <div>
-                  <span className="font-medium text-[#23211E]">{currentQuestion.subject}</span>{' '}
-                  <span aria-hidden="true">·</span> {currentQuestion.topic}{' '}
-                  <span aria-hidden="true">·</span> {currentQuestion.difficulty}
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <SubjectBadge subject={currentQuestion.subject} />
+                  <DifficultyBadge
+                    difficulty={currentQuestion.difficulty}
+                    difficultyTier={currentQuestion.difficultyTier}
+                  />
+                  <span className="text-[#5E5952] text-[11px] sm:text-xs">
+                    {currentQuestion.subtopic}
+                    {currentQuestion.topic && currentQuestion.topic !== currentQuestion.subtopic
+                      ? ` · ${currentQuestion.topic}`
+                      : ''}
+                  </span>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5 shrink-0">
                   <span className="font-mono text-[11px] tabular-nums">
                     {currentQuestion.sourceClassification}
-                    {currentQuestion.sourceYear ? ` (${currentQuestion.sourceYear})` : ''}
+                    {currentQuestion.pyqYear ?? currentQuestion.sourceYear
+                      ? ` (${currentQuestion.pyqYear ?? currentQuestion.sourceYear})`
+                      : ''}
                   </span>
                   {onToggleBookmark && (
                     <button
@@ -714,7 +760,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
             <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
             <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
-            <p className="font-mono text-[11px] tabular-nums">Q13–17 Advanced · Q18–20 Challenging</p>
+            <p className="font-mono text-[11px] tabular-nums">
+              Q13–17 Advanced · Q18–20 Challenging
+            </p>
           </div>
         </aside>
       </div>
@@ -860,7 +908,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 id="submit-confirm-title"
                 className="font-display text-xl font-semibold text-[#23211E]"
               >
-                Submit Day {String(day).padStart(2, '0')} Test?
+                Submit {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Test?
               </h2>
               <p className="text-sm text-[#5E5952]">
                 Your responses will be graded on the server using the official UPSC CAPF Paper-I

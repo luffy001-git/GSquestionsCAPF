@@ -159,6 +159,7 @@ const CLASS_ORDER: Record<string, number> = {
   'Class X': 10,
   'Class XI': 11,
   'Class XII': 12,
+  'CAPF Paper I': 13,
 };
 
 function normalizeClassLabel(raw: string): string {
@@ -188,6 +189,17 @@ function normalizeBookSubject(rawSubject: string | undefined, classLabel: string
   if (lower.includes('phys')) return 'Physics';
   if (lower.includes('chem')) return 'Chemistry';
   if (lower.includes('bio')) return 'Biology';
+  if (lower.includes('polity') || lower.includes('constitution') || lower.includes('democratic')) {
+    return 'Polity';
+  }
+  if (lower.includes('hist') || lower.includes('past') || lower.includes('themes')) {
+    return 'History';
+  }
+  if (lower.includes('geog') || lower.includes('contemporary india') || lower.includes('physical environment')) {
+    return 'Geography';
+  }
+  if (lower.includes('econ')) return 'Economics';
+  if (lower.includes('math')) return 'Mental Ability';
   if (classLabel === 'Class XI' || classLabel === 'Class XII') return 'Science';
   return 'Science';
 }
@@ -202,7 +214,7 @@ export function resolveNcertRefFromText(
   }
 
   const match = referenceText.match(
-    /NCERT\s+Class\s+([IVX]+|\d+)(?:\s+(Science|Physics|Chemistry|Biology))?[^;.]*?(?:Ch\.?|Chapter)\s*(\d+)/i
+    /NCERT\s+Class\s+([IVX]+|\d+)(?:\s+(Science|Physics|Chemistry|Biology|History|Geography|Economics|Polity|Mathematics|Indian Constitution[^,;.]*|Themes in Indian History[^,;.]*|Contemporary India[^,;.]*|Fundamentals of Physical Geography|India: Physical Environment|Our Pasts[^,;.]*|Introductory Macroeconomics))?[^;.]*?(?:Ch\.?|Chapter)\s*(\d+)/i
   );
   if (match) {
     const classLabel = normalizeClassLabel(match[1]);
@@ -221,7 +233,7 @@ export function resolveNcertRefFromText(
   }
 
   const classOnlyMatch = referenceText.match(
-    /NCERT\s+Class\s+([IVX]+|\d+)(?:\s+(Science|Physics|Chemistry|Biology))?/i
+    /NCERT\s+Class\s+([IVX]+|\d+)(?:\s+(Science|Physics|Chemistry|Biology|History|Geography|Economics|Polity|Mathematics|Indian Constitution[^,;.]*|Themes in Indian History[^,;.]*|Contemporary India[^,;.]*|Fundamentals of Physical Geography|India: Physical Environment|Our Pasts[^,;.]*|Introductory Macroeconomics))?/i
   );
   if (classOnlyMatch) {
     const classLabel = normalizeClassLabel(classOnlyMatch[1]);
@@ -229,14 +241,14 @@ export function resolveNcertRefFromText(
     return {
       class: classLabel,
       subject: bookSubject,
-      chapter: fallbackTopic ? `Topic — ${fallbackTopic}` : 'General Science Reference',
+      chapter: fallbackTopic ? `Topic — ${fallbackTopic}` : 'Paper-I Reference',
     };
   }
 
   return {
-    class: 'Class X',
-    subject: 'Science',
-    chapter: fallbackTopic ? `Topic — ${fallbackTopic}` : 'General Science Reference',
+    class: 'CAPF Paper I',
+    subject: 'Paper-I Syllabus',
+    chapter: fallbackTopic ? `Topic — ${fallbackTopic}` : 'Standard CAPF Reference',
   };
 }
 
@@ -276,11 +288,9 @@ export function groupWeakAreasByNcertChapter(
   allQuestions: QuestionRecord[],
   attempts: Array<Pick<StoredQuizAttempt, 'day' | 'answers' | 'submittedAt'>>
 ): NcertChapterWeakness[] {
-  const byDay = new Map<number, QuestionRecord[]>();
+  const questionById = new Map<string, QuestionRecord>();
   for (const q of allQuestions) {
-    const arr = byDay.get(q.day) ?? [];
-    arr.push(q);
-    byDay.set(q.day, arr);
+    questionById.set(q.id, q);
   }
 
   const chapterAgg = new Map<
@@ -297,12 +307,12 @@ export function groupWeakAreasByNcertChapter(
   >();
 
   for (const att of attempts) {
-    const dayQuestions = byDay.get(att.day) ?? [];
-    for (const q of dayQuestions) {
-      const picked: OptionKey | null | undefined = att.answers?.[q.id];
+    for (const [qId, picked] of Object.entries(att.answers ?? {})) {
       if (picked !== 'A' && picked !== 'B' && picked !== 'C' && picked !== 'D') {
         continue;
       }
+      const q = questionById.get(qId);
+      if (!q) continue;
 
       const ref = resolveNcertRefForQuestion(q);
       const key = getNcertChapterKey(ref);

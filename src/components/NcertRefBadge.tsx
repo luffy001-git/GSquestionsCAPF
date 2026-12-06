@@ -17,7 +17,8 @@ export const NcertRefBadge: React.FC<NcertRefBadgeProps> = ({ ncertRef, compact 
       <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>
         <span className="font-semibold">
-          NCERT {ncertRef.class} {ncertRef.subject}
+          {ncertRef.class.startsWith('Class') ? `NCERT ${ncertRef.class}` : ncertRef.class}{' '}
+          {ncertRef.subject}
         </span>{' '}
         <span aria-hidden="true">·</span> {ncertRef.chapter}
       </span>

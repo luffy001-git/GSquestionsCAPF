@@ -6,16 +6,17 @@ import {
   type GradedQuizResult,
   type NcertRef,
   type OptionKey,
+  type PaperOneSubjectSlug,
   type PublicQuestion,
   type QuestionRecord,
   type QuestionReviewItem,
-  type ScienceSubject,
   type SourceClassification,
   type StoredQuizAttempt,
   type SubjectBreakdownEntry,
   type TopicBreakdownEntry,
   type UserProgressMetrics,
 } from '../types/quiz';
+import { getSubjectMeta, mapDifficultyToTier, normalizeSubjectSlug } from '../data/subjects';
 import { resolveNcertRefForQuestion } from './ncertMapping';
 
 // Verified UPSC CAPF (Assistant Commandants) Paper-I Marking Scheme:
@@ -51,10 +52,13 @@ export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
     day: q.day,
     order: q.order,
     subject: q.subject,
+    subtopic: q.subtopic,
     topic: q.topic,
     difficulty: q.difficulty,
+    difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
     sourceClassification: q.sourceClassification,
     sourceYear: q.sourceYear,
+    pyqYear: q.pyqYear ?? q.sourceYear,
     sourceReference: q.sourceReference,
     verificationStatus: q.verificationStatus,
     stem: q.stem,
@@ -62,10 +66,17 @@ export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
   };
 }
 
+export interface GradeSessionOptions {
+  dayOverride?: number;
+  practiceSubject?: PaperOneSubjectSlug;
+  sessionLabel?: string;
+}
+
 export function gradeSession(
   questions: QuestionRecord[],
   answers: Record<string, OptionKey | null | undefined>,
-  gradedAtIso: string = new Date().toISOString()
+  gradedAtIso: string = new Date().toISOString(),
+  options?: GradeSessionOptions
 ): GradedQuizResult {
   const sorted = [...questions].sort((a, b) => a.order - b.order);
   let correctCount = 0;
@@ -73,13 +84,13 @@ export function gradeSession(
   let unansweredCount = 0;
 
   const subjectMap = new Map<
-    ScienceSubject,
+    PaperOneSubjectSlug,
     { total: number; attempted: number; correct: number; incorrect: number; unanswered: number }
   >();
   const topicMap = new Map<
     string,
     {
-      subject: ScienceSubject;
+      subject: PaperOneSubjectSlug;
       topic: string;
       attempted: number;
       correct: number;
@@ -88,7 +99,7 @@ export function gradeSession(
     }
   >();
 
-  const reviews: QuestionReviewItem[] = sorted.map((q) => {
+  const reviews: QuestionReviewItem[] = sorted.map((q, idx) => {
     const rawSelected = answers[q.id];
     const selectedOption: OptionKey | null =
       rawSelected === 'A' || rawSelected === 'B' || rawSelected === 'C' || rawSelected === 'D'
@@ -98,6 +109,7 @@ export function gradeSession(
     const isUnanswered = selectedOption === null;
     const isCorrect = !isUnanswered && selectedOption === q.correctOption;
     const ncertRef = resolveNcertRefForQuestion(q);
+    const normalizedSubject = normalizeSubjectSlug(q.subject);
 
     let marksAwarded = CAPF_UNANSWERED_MARKS;
     if (isCorrect) {
@@ -110,7 +122,7 @@ export function gradeSession(
       unansweredCount += 1;
     }
 
-    const subj = subjectMap.get(q.subject) ?? {
+    const subj = subjectMap.get(normalizedSubject) ?? {
       total: 0,
       attempted: 0,
       correct: 0,
@@ -125,12 +137,12 @@ export function gradeSession(
       if (isCorrect) subj.correct += 1;
       else subj.incorrect += 1;
     }
-    subjectMap.set(q.subject, subj);
+    subjectMap.set(normalizedSubject, subj);
 
     if (!isUnanswered) {
-      const topicKey = `${q.subject}::${q.topic}`;
+      const topicKey = `${normalizedSubject}::${q.topic}`;
       const t = topicMap.get(topicKey) ?? {
-        subject: q.subject,
+        subject: normalizedSubject,
         topic: q.topic,
         attempted: 0,
         correct: 0,
@@ -145,12 +157,15 @@ export function gradeSession(
 
     return {
       questionId: q.id,
-      order: q.order,
-      subject: q.subject,
+      order: options?.practiceSubject ? idx + 1 : q.order,
+      subject: normalizedSubject,
+      subtopic: q.subtopic,
       topic: q.topic,
       difficulty: q.difficulty,
+      difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
+      pyqYear: q.pyqYear ?? q.sourceYear,
       sourceReference: q.sourceReference,
       verificationStatus: q.verificationStatus,
       referenceText: q.audit.referenceText,
@@ -172,13 +187,20 @@ export function gradeSession(
   const maxScore = sorted.length * CAPF_CORRECT_MARKS;
   const accuracyPct = attemptedCount > 0 ? round2((correctCount / attemptedCount) * 100) : 0;
 
-  const subjectBreakdown: SubjectBreakdownEntry[] = Array.from(subjectMap.entries()).map(
-    ([subject, stats]) => ({
+  const subjectBreakdown: SubjectBreakdownEntry[] = ALLOWED_SUBJECTS.filter((slug) =>
+    subjectMap.has(slug)
+  ).map((subject) => {
+    const stats = subjectMap.get(subject)!;
+    const netScore = round2(
+      stats.correct * CAPF_CORRECT_MARKS - stats.incorrect * CAPF_NEGATIVE_PENALTY
+    );
+    return {
       subject,
       ...stats,
       accuracyPct: stats.attempted > 0 ? round2((stats.correct / stats.attempted) * 100) : 0,
-    })
-  );
+      netScore,
+    };
+  });
 
   const topicBreakdown: TopicBreakdownEntry[] = Array.from(topicMap.values()).map((t) => ({
     ...t,
@@ -186,7 +208,9 @@ export function gradeSession(
   }));
 
   return {
-    day: sorted[0]?.day ?? 1,
+    day: options?.dayOverride !== undefined ? options.dayOverride : (sorted[0]?.day ?? 1),
+    ...(options?.practiceSubject ? { practiceSubject: options.practiceSubject } : {}),
+    ...(options?.sessionLabel ? { sessionLabel: options.sessionLabel } : {}),
     totalQuestions: sorted.length,
     attemptedCount,
     correctCount,
@@ -247,9 +271,25 @@ export function calculateCurrentStreak(
   return streak;
 }
 
+function resolveAttemptSubject(att: StoredQuizAttempt): PaperOneSubjectSlug {
+  if (att.practiceSubject && ALLOWED_SUBJECTS.includes(att.practiceSubject)) {
+    return att.practiceSubject;
+  }
+  const idMatch = att.id?.match(
+    /^att-(mental-ability|general-science|polity-economy|history|geography)-d\d+/
+  );
+  if (idMatch && ALLOWED_SUBJECTS.includes(idMatch[1] as PaperOneSubjectSlug)) {
+    return idMatch[1] as PaperOneSubjectSlug;
+  }
+  if (att.subjectBreakdown && att.subjectBreakdown.length === 1) {
+    return normalizeSubjectSlug(String(att.subjectBreakdown[0].subject));
+  }
+  return 'general-science';
+}
+
 export function computeUserProgress(
   attempts: StoredQuizAttempt[],
-  drafts: Record<number, DailySessionDraft>,
+  drafts: Record<string | number, DailySessionDraft>,
   totalDays: number = 50,
   nowIso: string = new Date().toISOString()
 ): UserProgressMetrics {
@@ -264,14 +304,14 @@ export function computeUserProgress(
   let totalScoreSum = 0;
 
   const subjectAgg = new Map<
-    ScienceSubject,
+    PaperOneSubjectSlug,
     { total: number; attempted: number; correct: number; incorrect: number; unanswered: number }
   >();
   const topicAgg = new Map<
     string,
-    { subject: ScienceSubject; topic: string; attempted: number; correct: number; incorrect: number }
+    { subject: PaperOneSubjectSlug; topic: string; attempted: number; correct: number; incorrect: number }
   >();
-  const attemptsByDay = new Map<number, StoredQuizAttempt[]>();
+  const attemptsBySubjectDay = new Map<string, StoredQuizAttempt[]>();
   const studyDateKeys: string[] = [];
 
   for (const att of sortedAttempts) {
@@ -284,12 +324,17 @@ export function computeUserProgress(
     const dk = toUtcDateKey(att.submittedAt);
     if (dk) studyDateKeys.push(dk);
 
-    const list = attemptsByDay.get(att.day) ?? [];
-    list.push(att);
-    attemptsByDay.set(att.day, list);
+    const resolvedSubject = resolveAttemptSubject(att);
+    if (att.day >= 1 && att.day <= totalDays) {
+      const key = `${resolvedSubject}::${att.day}`;
+      const list = attemptsBySubjectDay.get(key) ?? [];
+      list.push(att);
+      attemptsBySubjectDay.set(key, list);
+    }
 
     for (const sb of att.subjectBreakdown ?? []) {
-      const existing = subjectAgg.get(sb.subject) ?? {
+      const normalizedSubject = normalizeSubjectSlug(String(sb.subject));
+      const existing = subjectAgg.get(normalizedSubject) ?? {
         total: 0,
         attempted: 0,
         correct: 0,
@@ -301,13 +346,14 @@ export function computeUserProgress(
       existing.correct += sb.correct;
       existing.incorrect += sb.incorrect;
       existing.unanswered += sb.unanswered;
-      subjectAgg.set(sb.subject, existing);
+      subjectAgg.set(normalizedSubject, existing);
     }
 
     for (const tb of att.topicBreakdown ?? []) {
-      const key = `${tb.subject}::${tb.topic}`;
+      const normalizedSubject = normalizeSubjectSlug(String(tb.subject));
+      const key = `${normalizedSubject}::${tb.topic}`;
       const existing = topicAgg.get(key) ?? {
-        subject: tb.subject,
+        subject: normalizedSubject,
         topic: tb.topic,
         attempted: 0,
         correct: 0,
@@ -320,43 +366,78 @@ export function computeUserProgress(
     }
   }
 
-  const daySummaries: Record<number, DayProgressSummary> = {};
+  // Normalize drafts map so both `${subject}::${day}` and legacy numeric keys work seamlessly
+  const normalizedDrafts = new Map<string, DailySessionDraft>();
+  for (const [rawKey, draft] of Object.entries(drafts)) {
+    if (!draft) continue;
+    if (/^\d+$/.test(rawKey)) {
+      const subj = draft.subject ?? 'general-science';
+      normalizedDrafts.set(`${subj}::${draft.day}`, draft);
+    } else if (rawKey.includes('::')) {
+      normalizedDrafts.set(rawKey, draft);
+    } else {
+      const subj = draft.subject ?? 'general-science';
+      normalizedDrafts.set(`${subj}::${draft.day}`, draft);
+    }
+  }
+
+  const subjectDaySummaries = {} as Record<PaperOneSubjectSlug, Record<number, DayProgressSummary>>;
+  const subjectCompletedDays = {} as Record<PaperOneSubjectSlug, number>;
+  const subjectInProgressDays = {} as Record<PaperOneSubjectSlug, number>;
+
   let completedDaysCount = 0;
   let inProgressDaysCount = 0;
 
-  for (let day = 1; day <= totalDays; day += 1) {
-    const dayAttempts = attemptsByDay.get(day) ?? [];
-    const draft = drafts[day];
-    const draftAnsweredCount = draft
-      ? Object.values(draft.answers).filter((v) => v !== null && v !== undefined).length
-      : 0;
+  for (const subject of ALLOWED_SUBJECTS) {
+    const mapForSubject: Record<number, DayProgressSummary> = {};
+    let subjCompleted = 0;
+    let subjInProgress = 0;
 
-    let status: DayProgressSummary['status'] = 'Not started';
-    if (dayAttempts.length > 0) {
-      status = 'Completed';
-      completedDaysCount += 1;
-    } else if (draftAnsweredCount > 0) {
-      status = 'In progress';
-      inProgressDaysCount += 1;
+    for (let day = 1; day <= totalDays; day += 1) {
+      const key = `${subject}::${day}`;
+      const dayAttempts = attemptsBySubjectDay.get(key) ?? [];
+      const draft = normalizedDrafts.get(key);
+      const draftAnsweredCount = draft
+        ? Object.values(draft.answers).filter((v) => v !== null && v !== undefined).length
+        : 0;
+
+      let status: DayProgressSummary['status'] = 'Not started';
+      if (dayAttempts.length > 0) {
+        status = 'Completed';
+        subjCompleted += 1;
+        completedDaysCount += 1;
+      } else if (draftAnsweredCount > 0) {
+        status = 'In progress';
+        subjInProgress += 1;
+        inProgressDaysCount += 1;
+      }
+
+      const bestScore =
+        dayAttempts.length > 0 ? Math.max(...dayAttempts.map((a) => a.score)) : null;
+      const bestAccuracyPct =
+        dayAttempts.length > 0 ? Math.max(...dayAttempts.map((a) => a.accuracyPct)) : null;
+
+      mapForSubject[day] = {
+        day,
+        subject,
+        status,
+        attemptCount: dayAttempts.length,
+        firstAttempt: dayAttempts[0] ?? null,
+        latestAttempt: dayAttempts[dayAttempts.length - 1] ?? null,
+        bestScore,
+        bestAccuracyPct,
+        draftAnsweredCount,
+      };
     }
 
-    const bestScore =
-      dayAttempts.length > 0 ? Math.max(...dayAttempts.map((a) => a.score)) : null;
-    const bestAccuracyPct =
-      dayAttempts.length > 0 ? Math.max(...dayAttempts.map((a) => a.accuracyPct)) : null;
-
-    daySummaries[day] = {
-      day,
-      status,
-      attemptCount: dayAttempts.length,
-      firstAttempt: dayAttempts[0] ?? null,
-      latestAttempt: dayAttempts[dayAttempts.length - 1] ?? null,
-      bestScore,
-      bestAccuracyPct,
-      draftAnsweredCount,
-    };
+    subjectDaySummaries[subject] = mapForSubject;
+    subjectCompletedDays[subject] = subjCompleted;
+    subjectInProgressDays[subject] = subjInProgress;
   }
 
+  const daySummaries = subjectDaySummaries['general-science'];
+
+  // Return all 5 Paper-I subjects so analytics always present complete syllabus coverage
   const subjectStats: SubjectBreakdownEntry[] = ALLOWED_SUBJECTS.map((subject) => {
     const agg = subjectAgg.get(subject) ?? {
       total: 0,
@@ -365,12 +446,16 @@ export function computeUserProgress(
       incorrect: 0,
       unanswered: 0,
     };
+    const netScore = round2(
+      agg.correct * CAPF_CORRECT_MARKS - agg.incorrect * CAPF_NEGATIVE_PENALTY
+    );
     return {
       subject,
       ...agg,
       accuracyPct: agg.attempted > 0 ? round2((agg.correct / agg.attempted) * 100) : 0,
+      netScore,
     };
-  }).filter((s) => s.total > 0);
+  });
 
   const weakTopics: TopicBreakdownEntry[] = Array.from(topicAgg.values())
     .map((t) => ({
@@ -381,14 +466,20 @@ export function computeUserProgress(
     .sort((a, b) => a.accuracyPct - b.accuracyPct || b.incorrect - a.incorrect)
     .slice(0, 12);
 
-  const historicalTrend = sortedAttempts.map((att) => ({
-    label: `D${att.day}${att.attemptNumber > 1 ? ` · #${att.attemptNumber}` : ''}`,
-    day: att.day,
-    attemptNumber: att.attemptNumber,
-    score: att.score,
-    accuracyPct: att.accuracyPct,
-    submittedAt: att.submittedAt,
-  }));
+  const historicalTrend = sortedAttempts.map((att) => {
+    const subj = resolveAttemptSubject(att);
+    const shortName = getSubjectMeta(subj).shortName;
+    const baseLabel = att.day === 0 ? shortName : `${shortName} · D${att.day}`;
+    return {
+      label: `${baseLabel}${att.attemptNumber > 1 ? ` · #${att.attemptNumber}` : ''}`,
+      day: att.day,
+      practiceSubject: subj,
+      attemptNumber: att.attemptNumber,
+      score: att.score,
+      accuracyPct: att.accuracyPct,
+      submittedAt: att.submittedAt,
+    };
+  });
 
   const uniqueStudyDays = new Set(studyDateKeys);
 
@@ -409,6 +500,9 @@ export function computeUserProgress(
     weakTopics,
     historicalTrend,
     daySummaries,
+    subjectDaySummaries,
+    subjectCompletedDays,
+    subjectInProgressDays,
   };
 }
 
@@ -421,7 +515,7 @@ export interface BankAuditReport {
   difficultyCurveIssues: string[];
   optionIssues: string[];
   pyqCitationIssues: string[];
-  incompleteReadyDays: number[];
+  incompleteReadyDays: string[];
   isClean: boolean;
 }
 
@@ -442,7 +536,7 @@ export function auditQuestionBank(questions: QuestionRecord[]): BankAuditReport 
   const difficultyCurveIssues: string[] = [];
   const optionIssues: string[] = [];
   const pyqCitationIssues: string[] = [];
-  const byDay = new Map<number, QuestionRecord[]>();
+  const bySubjectDay = new Map<string, QuestionRecord[]>();
 
   let verifiedCount = 0;
 
@@ -461,7 +555,7 @@ export function auditQuestionBank(questions: QuestionRecord[]): BankAuditReport 
     const expectedDiff = expectedDifficultyForOrder(q.order);
     if (q.difficulty !== expectedDiff) {
       difficultyCurveIssues.push(
-        `${q.id} (Day ${q.day} Q${q.order}): expected ${expectedDiff}, got ${q.difficulty}`
+        `${q.id} (${q.subject} Day ${q.day} Q${q.order}): expected ${expectedDiff}, got ${q.difficulty}`
       );
     }
 
@@ -482,16 +576,17 @@ export function auditQuestionBank(questions: QuestionRecord[]): BankAuditReport 
 
     if (q.verificationStatus === 'Verified') verifiedCount += 1;
 
-    const list = byDay.get(q.day) ?? [];
+    const sdKey = `${q.subject}::${q.day}`;
+    const list = bySubjectDay.get(sdKey) ?? [];
     list.push(q);
-    byDay.set(q.day, list);
+    bySubjectDay.set(sdKey, list);
   }
 
-  const incompleteReadyDays: number[] = [];
-  for (const [day, list] of byDay.entries()) {
+  const incompleteReadyDays: string[] = [];
+  for (const [sdKey, list] of bySubjectDay.entries()) {
     const orders = new Set(list.map((q) => q.order));
     if (list.length !== 20 || orders.size !== 20) {
-      incompleteReadyDays.push(day);
+      incompleteReadyDays.push(sdKey);
     }
   }
 

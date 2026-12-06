@@ -12,36 +12,68 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { isPaperOneSubjectSlug, normalizeSubjectSlug } from '../data/subjects';
+import { makeSessionKey, parseSessionKey } from '../data/subjectCurricula';
 import type {
   DailySessionDraft,
   GradedQuizResult,
   OptionKey,
+  PaperOneSubjectSlug,
   StoredQuizAttempt,
 } from '../types/quiz';
 
 const LOCAL_STORAGE_KEY = 'capf_gs50_study_state_v1';
 
-interface LocalStudyPayload {
-  drafts: Record<number, DailySessionDraft>;
+export interface LocalStudyPayload {
+  drafts: Record<string, DailySessionDraft>;
   attempts: StoredQuizAttempt[];
+}
+
+function extractSubjectFromDocId(docId: string, fallbackBreakdown?: unknown): PaperOneSubjectSlug {
+  const draftMatch = docId.match(
+    /^(mental-ability|general-science|polity-economy|history|geography)-day-\d+$/
+  );
+  if (draftMatch && isPaperOneSubjectSlug(draftMatch[1])) {
+    return draftMatch[1];
+  }
+  const attMatch = docId.match(
+    /^att-(mental-ability|general-science|polity-economy|history|geography)-d\d+/
+  );
+  if (attMatch && isPaperOneSubjectSlug(attMatch[1])) {
+    return attMatch[1];
+  }
+  if (Array.isArray(fallbackBreakdown) && fallbackBreakdown.length === 1) {
+    const first = fallbackBreakdown[0] as { subject?: unknown };
+    if (typeof first?.subject === 'string') {
+      return normalizeSubjectSlug(first.subject);
+    }
+  }
+  return 'general-science';
 }
 
 export function loadLocalStudyData(): LocalStudyPayload {
   try {
     const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw || raw.length > 512_000) return { drafts: {}, attempts: [] };
+    if (!raw || raw.length > 1_024_000) return { drafts: {}, attempts: [] };
     const parsed = JSON.parse(raw) as Partial<LocalStudyPayload>;
 
-    const cleanDrafts: Record<number, DailySessionDraft> = {};
+    const cleanDrafts: Record<string, DailySessionDraft> = {};
     if (parsed.drafts && typeof parsed.drafts === 'object' && !Array.isArray(parsed.drafts)) {
       for (const [key, val] of Object.entries(parsed.drafts)) {
         if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
-        const dayNum = Number(key);
-        if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 50) continue;
         if (!val || typeof val !== 'object') continue;
+        const parsedKey = parseSessionKey(key);
+        if (!parsedKey) continue;
         const candidate = val as Partial<DailySessionDraft>;
-        cleanDrafts[dayNum] = {
-          day: dayNum,
+        const subject: PaperOneSubjectSlug =
+          typeof candidate.subject === 'string' && isPaperOneSubjectSlug(candidate.subject)
+            ? candidate.subject
+            : parsedKey.subject;
+        const canonicalKey = makeSessionKey(subject, parsedKey.day);
+
+        cleanDrafts[canonicalKey] = {
+          day: parsedKey.day,
+          subject,
           answers:
             candidate.answers && typeof candidate.answers === 'object'
               ? sanitizeAnswersMap(candidate.answers)
@@ -64,22 +96,31 @@ export function loadLocalStudyData(): LocalStudyPayload {
 
     const cleanAttempts: StoredQuizAttempt[] = [];
     if (Array.isArray(parsed.attempts)) {
-      for (const item of parsed.attempts.slice(0, 500)) {
+      for (const item of parsed.attempts.slice(0, 1000)) {
         if (!item || typeof item !== 'object') continue;
         const att = item as Partial<StoredQuizAttempt>;
-        if (typeof att.day !== 'number' || !Number.isInteger(att.day) || att.day < 1 || att.day > 50) {
+        if (typeof att.day !== 'number' || !Number.isInteger(att.day) || att.day < 0 || att.day > 50) {
           continue;
         }
         if (typeof att.score !== 'number' || !Number.isFinite(att.score) || att.score < -20 || att.score > 40) {
           continue;
         }
+        const safeId =
+          typeof att.id === 'string'
+            ? att.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120)
+            : `att-d${att.day}-${cleanAttempts.length + 1}`;
+        const safePracticeSubject: PaperOneSubjectSlug =
+          typeof att.practiceSubject === 'string' && isPaperOneSubjectSlug(att.practiceSubject)
+            ? att.practiceSubject
+            : extractSubjectFromDocId(safeId, att.subjectBreakdown);
+        const safeSessionLabel =
+          typeof att.sessionLabel === 'string' ? att.sessionLabel.slice(0, 80) : undefined;
         cleanAttempts.push({
-          id:
-            typeof att.id === 'string'
-              ? att.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120)
-              : `att-d${att.day}-${cleanAttempts.length + 1}`,
+          id: safeId,
           userId: typeof att.userId === 'string' ? att.userId.slice(0, 128) : 'local-learner',
           day: att.day,
+          practiceSubject: safePracticeSubject,
+          ...(safeSessionLabel ? { sessionLabel: safeSessionLabel } : {}),
           attemptNumber:
             typeof att.attemptNumber === 'number' && att.attemptNumber >= 1
               ? Math.min(500, Math.trunc(att.attemptNumber))
@@ -196,7 +237,8 @@ export async function persistSessionDraftToFirestore(
   uid: string,
   draft: DailySessionDraft
 ): Promise<void> {
-  const dayId = `day-${draft.day}`;
+  const subject: PaperOneSubjectSlug = draft.subject ?? 'general-science';
+  const dayId = `${subject}-day-${draft.day}`;
   const path = `users/${uid}/sessionDrafts/${dayId}`;
   const ref = doc(db, 'users', uid, 'sessionDrafts', dayId);
   const cleanAnswers = sanitizeAnswersMap(draft.answers);
@@ -225,14 +267,26 @@ export async function persistSessionDraftToFirestore(
   }
 }
 
-export async function deleteSessionDraftFromFirestore(uid: string, day: number): Promise<void> {
-  const dayId = `day-${day}`;
+export async function deleteSessionDraftFromFirestore(
+  uid: string,
+  day: number,
+  subject: PaperOneSubjectSlug = 'general-science'
+): Promise<void> {
+  const dayId = `${subject}-day-${day}`;
   const path = `users/${uid}/sessionDrafts/${dayId}`;
   const ref = doc(db, 'users', uid, 'sessionDrafts', dayId);
   try {
     await deleteDoc(ref);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+  // Clean up legacy day-N draft document if general-science
+  if (subject === 'general-science') {
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'sessionDrafts', `day-${day}`));
+    } catch {
+      // Ignore if legacy doc does not exist
+    }
   }
 }
 
@@ -243,11 +297,17 @@ export function buildStoredAttemptRecord(
   attemptNumber: number
 ): StoredQuizAttempt {
   const timestamp = Date.now();
-  const id = `att-d${graded.day}-n${attemptNumber}-${timestamp}`;
+  const subject: PaperOneSubjectSlug =
+    graded.practiceSubject ??
+    graded.subjectBreakdown[0]?.subject ??
+    'general-science';
+  const id = `att-${subject}-d${graded.day}-n${attemptNumber}-${timestamp}`;
   return {
     id,
     userId,
     day: graded.day,
+    practiceSubject: subject,
+    ...(graded.sessionLabel ? { sessionLabel: graded.sessionLabel.slice(0, 80) } : {}),
     attemptNumber,
     totalQuestions: graded.totalQuestions,
     attemptedCount: graded.attemptedCount,
@@ -268,6 +328,9 @@ export async function persistQuizAttemptToFirestore(
   uid: string,
   attempt: StoredQuizAttempt
 ): Promise<void> {
+  // Firestore quizAttempts schema validates daily challenge days 1..50
+  if (attempt.day < 1 || attempt.day > 50) return;
+
   const safeId = attempt.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
   const path = `users/${uid}/quizAttempts/${safeId}`;
   const ref = doc(db, 'users', uid, 'quizAttempts', safeId);
@@ -299,7 +362,7 @@ export async function persistQuizAttemptToFirestore(
 export function subscribeUserFirestoreData(
   uid: string,
   callbacks: {
-    onDrafts: (drafts: Record<number, DailySessionDraft>) => void;
+    onDrafts: (drafts: Record<string, DailySessionDraft>) => void;
     onAttempts: (attempts: StoredQuizAttempt[]) => void;
     onError: (err: Error) => void;
   }
@@ -313,12 +376,15 @@ export function subscribeUserFirestoreData(
   const unsubDrafts = onSnapshot(
     draftsQuery,
     (snapshot) => {
-      const nextDrafts: Record<number, DailySessionDraft> = {};
+      const nextDrafts: Record<string, DailySessionDraft> = {};
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
         if (typeof d.day === 'number') {
-          nextDrafts[d.day] = {
+          const subject = extractSubjectFromDocId(docSnap.id);
+          const sessionKey = makeSessionKey(subject, d.day);
+          nextDrafts[sessionKey] = {
             day: d.day,
+            subject,
             answers: (d.answers ?? {}) as Record<string, OptionKey | null>,
             currentIndex: typeof d.currentIndex === 'number' ? d.currentIndex : 0,
             startedAt: typeof d.startedAt === 'string' ? d.startedAt : new Date().toISOString(),
@@ -346,10 +412,12 @@ export function subscribeUserFirestoreData(
       const nextAttempts: StoredQuizAttempt[] = [];
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
+        const subject = extractSubjectFromDocId(docSnap.id, d.subjectBreakdown);
         nextAttempts.push({
           id: docSnap.id,
           userId: String(d.userId ?? uid),
           day: Number(d.day ?? 1),
+          practiceSubject: subject,
           attemptNumber: Number(d.attemptNumber ?? 1),
           totalQuestions: Number(d.totalQuestions ?? 20),
           attemptedCount: Number(d.attemptedCount ?? 0),

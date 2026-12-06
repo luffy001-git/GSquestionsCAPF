@@ -1,4 +1,4 @@
-import type { QuestionRecord } from '../../types/quiz';
+import type { LegacyQuestionSeed } from '../../types/quiz';
 
 const AUDIT_DATE = '2026-12-03';
 
@@ -13,7 +13,7 @@ function makeAudit(referenceText: string) {
   };
 }
 
-export const DAYS_07_08_QUESTIONS: QuestionRecord[] = [
+export const DAYS_07_08_QUESTIONS: LegacyQuestionSeed[] = [
   // =========================================================================
   // DAY 7: Work–Energy, Solutions & Nervous Coordination (Q1-Q20)
   // =========================================================================

@@ -1,4 +1,4 @@
-import type { QuestionRecord } from '../../types/quiz';
+import type { LegacyQuestionSeed } from '../../types/quiz';
 
 const AUDIT_DATE = '2026-12-03';
 
@@ -13,7 +13,7 @@ function makeAudit(referenceText: string) {
   };
 }
 
-export const DAYS_05_06_QUESTIONS: QuestionRecord[] = [
+export const DAYS_05_06_QUESTIONS: LegacyQuestionSeed[] = [
   // =========================================================================
   // DAY 5: Sound Waves, Atomic Structure & Genetics (Q1-Q20)
   // =========================================================================

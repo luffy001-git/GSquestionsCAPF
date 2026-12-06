@@ -9,7 +9,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { GradedQuizResult, OptionKey, StoredQuizAttempt } from '../types/quiz';
+import { getSubjectMeta } from '../data/subjects';
 import { NcertRefBadge } from './NcertRefBadge';
+import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
 
 interface QuizReviewViewProps {
   result: GradedQuizResult;
@@ -83,7 +85,11 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
             className="min-h-[42px] px-4 py-2 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
-            <span>Retake Day {result.day}</span>
+            <span>
+              {result.day === 0
+                ? `Retake ${result.practiceSubject ? getSubjectMeta(result.practiceSubject).shortName : 'Practice'}`
+                : `Retake ${result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} ` : ''}Day ${result.day}`}
+            </span>
           </button>
         </div>
       </div>
@@ -93,8 +99,10 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-[#E6E2DA]">
           <div className="space-y-1.5">
             <p className="text-xs text-[#5E5952] font-mono tabular-nums">
-              Day {String(result.day).padStart(2, '0')} ·{' '}
-              {attemptMeta ? `Attempt #${attemptMeta.attemptNumber}` : 'Server-Verified Result'} ·{' '}
+              {result.day === 0
+                ? `${result.practiceSubject ? getSubjectMeta(result.practiceSubject).shortName : 'Subject Practice'}`
+                : `${result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} · ` : ''}Day ${String(result.day).padStart(2, '0')}`}{' '}
+              · {attemptMeta ? `Attempt #${attemptMeta.attemptNumber}` : 'Server-Verified Result'} ·{' '}
               {new Date(attemptMeta?.submittedAt ?? result.gradedAt).toLocaleString()}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
@@ -148,8 +156,9 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
         {allDayAttempts.length > 1 && (
           <div className="pt-4 border-t border-[#E6E2DA] space-y-2.5">
             <p className="text-xs font-medium text-[#5E5952]">
-              Historical Attempts Preserved for Day {result.day} (original results are never
-              overwritten)
+              Historical Attempts Preserved for{' '}
+              {result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} ` : ''}
+              Day {result.day} (original results are never overwritten)
             </p>
             <div className="flex flex-wrap gap-2">
               {allDayAttempts.map((att) => (
@@ -171,21 +180,42 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
           </div>
         )}
 
-        {/* Subject Breakdown for this session */}
+        {/* Subject-Wise Accuracy & Score Breakdown for this session */}
         <div className="pt-4 border-t border-[#E6E2DA]">
-          <p className="text-xs font-medium text-[#5E5952] mb-3">Session Subject Breakdown</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2.5">
-            {result.subjectBreakdown.map((sb) => (
-              <div
-                key={sb.subject}
-                className="flex items-center justify-between text-xs py-1.5 border-b border-[#F3F1EC]"
-              >
-                <span className="font-medium text-[#23211E]">{sb.subject}</span>
-                <span className="font-mono text-[#5E5952] tabular-nums">
-                  {sb.correct}/{sb.total} correct · {sb.accuracyPct}%
-                </span>
-              </div>
-            ))}
+          <p className="text-xs font-medium text-[#5E5952] mb-3">
+            Session Subject-Wise Accuracy &amp; Score Breakdown
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {result.subjectBreakdown.map((sb) => {
+              const netScore =
+                typeof sb.netScore === 'number'
+                  ? sb.netScore
+                  : Math.round((sb.correct * 2 - sb.incorrect * (2 / 3)) * 100) / 100;
+              return (
+                <div
+                  key={sb.subject}
+                  className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] px-3.5 py-2.5 flex flex-col gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <SubjectBadge subject={sb.subject} compact />
+                    <span
+                      className={`font-mono text-xs font-semibold tabular-nums ${
+                        netScore < 0 ? 'text-[#864427]' : 'text-[#254D34]'
+                      }`}
+                    >
+                      {netScore >= 0 ? `+${netScore.toFixed(2)}` : netScore.toFixed(2)} pts
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-[#5E5952] tabular-nums">
+                    <span>
+                      {sb.correct}/{sb.total} correct
+                      {sb.incorrect > 0 ? ` · ${sb.incorrect} wrong` : ''}
+                    </span>
+                    <span className="font-semibold text-[#23211E]">{sb.accuracyPct}% acc</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </section>
@@ -256,15 +286,22 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
               >
                 {/* Unboxed metadata header */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="text-[#5E5952]">
-                    <span className="font-mono font-semibold text-[#23211E] tabular-nums">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[#5E5952]">
+                    <span className="font-mono font-semibold text-[#23211E] tabular-nums mr-0.5">
                       Q{item.order}
-                    </span>{' '}
-                    <span aria-hidden="true">·</span> {item.subject}{' '}
-                    <span aria-hidden="true">·</span> {item.topic}{' '}
-                    <span aria-hidden="true">·</span> {item.difficulty}{' '}
-                    <span aria-hidden="true">·</span> {item.sourceClassification}
-                    {item.sourceYear ? ` (${item.sourceYear})` : ''}
+                    </span>
+                    <SubjectBadge subject={item.subject} compact />
+                    <DifficultyBadge
+                      difficulty={item.difficulty}
+                      difficultyTier={item.difficultyTier}
+                    />
+                    <span>
+                      {item.subtopic ? `${item.subtopic} · ` : ''}
+                      {item.topic} · {item.sourceClassification}
+                      {item.pyqYear ?? item.sourceYear
+                        ? ` (${item.pyqYear ?? item.sourceYear})`
+                        : ''}
+                    </span>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">

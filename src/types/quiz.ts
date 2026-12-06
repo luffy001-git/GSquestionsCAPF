@@ -1,4 +1,22 @@
-export type ScienceSubject =
+export type PaperOneSubjectSlug =
+  | 'mental-ability'
+  | 'general-science'
+  | 'polity-economy'
+  | 'history'
+  | 'geography';
+
+export const PAPER_ONE_SUBJECT_SLUGS: readonly PaperOneSubjectSlug[] = [
+  'mental-ability',
+  'general-science',
+  'polity-economy',
+  'history',
+  'geography',
+] as const;
+
+export const ALLOWED_SUBJECTS: readonly PaperOneSubjectSlug[] = PAPER_ONE_SUBJECT_SLUGS;
+
+// Legacy General Science sub-disciplines retained for existing Days 1–10 seed files
+export type LegacyScienceDiscipline =
   | 'Physics'
   | 'Chemistry'
   | 'Biology'
@@ -7,17 +25,10 @@ export type ScienceSubject =
   | 'Everyday Science'
   | 'Applied Science & Tech';
 
-export const ALLOWED_SUBJECTS: readonly ScienceSubject[] = [
-  'Physics',
-  'Chemistry',
-  'Biology',
-  'Human Physiology',
-  'Environment & Ecology',
-  'Everyday Science',
-  'Applied Science & Tech',
-] as const;
+export type ScienceSubject = PaperOneSubjectSlug;
 
 export type DifficultyLevel = 'Basic' | 'Standard' | 'Advanced' | 'Challenging';
+export type DifficultyTier = 'Easy' | 'Medium' | 'Hard';
 
 export type SourceClassification =
   | 'Exact PYQ'
@@ -31,7 +42,7 @@ export type OptionKey = 'A' | 'B' | 'C' | 'D';
 
 export interface NcertRef {
   class: string; // e.g., "Class X"
-  subject: string; // e.g., "Science", "Physics", "Chemistry", "Biology"
+  subject: string; // e.g., "Science", "Polity", "History", "Geography"
   chapter: string; // e.g., "Ch. 10 — Light: Reflection and Refraction"
 }
 
@@ -44,11 +55,15 @@ export interface QuestionAuditRecord {
   auditedAt: string;
 }
 
-export interface QuestionRecord {
+/**
+ * Legacy seed question format used by Days 1–10 General Science files.
+ * Normalized on load into canonical QuestionRecord with subject: 'general-science'.
+ */
+export interface LegacyQuestionSeed {
   id: string;
   day: number;
-  order: number; // 1..20
-  subject: ScienceSubject;
+  order: number;
+  subject: LegacyScienceDiscipline;
   topic: string;
   difficulty: DifficultyLevel;
   sourceClassification: SourceClassification;
@@ -63,15 +78,40 @@ export interface QuestionRecord {
   audit: QuestionAuditRecord;
 }
 
+export interface QuestionRecord {
+  id: string;
+  day: number;
+  order: number; // 1..20
+  subject: PaperOneSubjectSlug;
+  subtopic: string;
+  topic: string;
+  difficulty: DifficultyLevel;
+  difficultyTier: DifficultyTier;
+  sourceClassification: SourceClassification;
+  sourceYear: number | null;
+  pyqYear: number | null;
+  sourceReference: string;
+  verificationStatus: VerificationStatus;
+  stem: string;
+  options: Record<OptionKey, string>;
+  correctOption: OptionKey;
+  explanation: string;
+  ncertRef?: NcertRef;
+  audit: QuestionAuditRecord;
+}
+
 export interface PublicQuestion {
   id: string;
   day: number;
   order: number;
-  subject: ScienceSubject;
+  subject: PaperOneSubjectSlug;
+  subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
+  difficultyTier: DifficultyTier;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
+  pyqYear: number | null;
   sourceReference: string;
   verificationStatus: VerificationStatus;
   stem: string;
@@ -80,8 +120,10 @@ export interface PublicQuestion {
 
 export interface DayCurriculumBlueprint {
   day: number;
+  subject: PaperOneSubjectSlug;
   title: string;
-  focusSubjects: ScienceSubject[];
+  subjectCoverage: 'mixed' | PaperOneSubjectSlug;
+  focusSubjects: PaperOneSubjectSlug[];
   plannedTopics: string[];
   totalSlots: number;
   verifiedCount: number;
@@ -91,11 +133,14 @@ export interface DayCurriculumBlueprint {
 export interface QuestionReviewItem {
   questionId: string;
   order: number;
-  subject: ScienceSubject;
+  subject: PaperOneSubjectSlug;
+  subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
+  difficultyTier: DifficultyTier;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
+  pyqYear: number | null;
   sourceReference: string;
   verificationStatus: VerificationStatus;
   referenceText: string;
@@ -111,17 +156,18 @@ export interface QuestionReviewItem {
 }
 
 export interface SubjectBreakdownEntry {
-  subject: ScienceSubject;
+  subject: PaperOneSubjectSlug;
   total: number;
   attempted: number;
   correct: number;
   incorrect: number;
   unanswered: number;
   accuracyPct: number;
+  netScore: number;
 }
 
 export interface TopicBreakdownEntry {
-  subject: ScienceSubject;
+  subject: PaperOneSubjectSlug;
   topic: string;
   attempted: number;
   correct: number;
@@ -145,6 +191,8 @@ export interface NcertChapterWeakness {
 
 export interface GradedQuizResult {
   day: number;
+  practiceSubject?: PaperOneSubjectSlug;
+  sessionLabel?: string;
   totalQuestions: number;
   attemptedCount: number;
   correctCount: number;
@@ -168,7 +216,9 @@ export interface GradedQuizResult {
 export interface StoredQuizAttempt {
   id: string;
   userId: string;
-  day: number;
+  day: number; // 1..50 for Daily Challenge, 0 for legacy Subject Practice
+  practiceSubject?: PaperOneSubjectSlug;
+  sessionLabel?: string;
   attemptNumber: number;
   totalQuestions: number;
   attemptedCount: number;
@@ -186,6 +236,7 @@ export interface StoredQuizAttempt {
 
 export interface DailySessionDraft {
   day: number;
+  subject?: PaperOneSubjectSlug;
   answers: Record<string, OptionKey | null>;
   currentIndex: number;
   startedAt: string;
@@ -194,6 +245,7 @@ export interface DailySessionDraft {
 
 export interface DayProgressSummary {
   day: number;
+  subject?: PaperOneSubjectSlug;
   status: 'Not started' | 'In progress' | 'Completed';
   attemptCount: number;
   firstAttempt: StoredQuizAttempt | null;
@@ -220,12 +272,16 @@ export interface UserProgressMetrics {
   historicalTrend: Array<{
     label: string;
     day: number;
+    practiceSubject?: PaperOneSubjectSlug;
     attemptNumber: number;
     score: number;
     accuracyPct: number;
     submittedAt: string;
   }>;
   daySummaries: Record<number, DayProgressSummary>;
+  subjectDaySummaries: Record<PaperOneSubjectSlug, Record<number, DayProgressSummary>>;
+  subjectCompletedDays: Record<PaperOneSubjectSlug, number>;
+  subjectInProgressDays: Record<PaperOneSubjectSlug, number>;
 }
 
 export interface BankSummaryResponse {
@@ -236,7 +292,7 @@ export interface BankSummaryResponse {
   readyDaysCount: number;
   pendingDaysCount: number;
   pendingSlotsCount: number;
-  bySubject: Record<ScienceSubject, number>;
+  bySubject: Record<PaperOneSubjectSlug, number>;
   bySourceClassification: Record<SourceClassification, number>;
   byDifficulty: Record<DifficultyLevel, number>;
   markingScheme: {
@@ -265,11 +321,14 @@ export interface MistakeBookmarkItem {
   questionId: string;
   day: number;
   order: number;
-  subject: ScienceSubject;
+  subject: PaperOneSubjectSlug;
+  subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
+  difficultyTier: DifficultyTier;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
+  pyqYear: number | null;
   sourceReference: string;
   referenceText: string;
   ncertRef: NcertRef;
@@ -300,4 +359,3 @@ export interface MistakesDrillResult {
   reviews: QuestionReviewItem[];
   gradedAt: string;
 }
-

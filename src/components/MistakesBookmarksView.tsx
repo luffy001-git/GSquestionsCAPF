@@ -17,28 +17,30 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { PAPER_ONE_SUBJECTS } from '../data/subjects';
 import { gradeMistakesDrill, resolveMistakesAndBookmarks } from '../lib/apiClient';
 import { filterMistakeBookmarkItems, type MistakeFilterTab } from '../lib/mistakesLogic';
 import { groupMistakeItemsByNcertChapter } from '../lib/ncertMapping';
 import { NcertRefBadge } from './NcertRefBadge';
-import {
-  ALLOWED_SUBJECTS,
-  type MistakeBookmarkItem,
-  type MistakesDrillResult,
-  type OptionKey,
-  type ScienceSubject,
-  type StoredQuizAttempt,
-  type StudyExtrasState,
+import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
+import type {
+  MistakeBookmarkItem,
+  MistakesDrillResult,
+  OptionKey,
+  PaperOneSubjectSlug,
+  StoredQuizAttempt,
+  StudyExtrasState,
 } from '../types/quiz';
 
 interface MistakesBookmarksViewProps {
+  activeSubject: PaperOneSubjectSlug;
   attempts: StoredQuizAttempt[];
   extras: StudyExtrasState;
   getAuthToken?: () => Promise<string | undefined>;
   onToggleBookmark: (questionId: string) => void;
   onToggleMastered: (questionId: string) => void;
   onApplyDrillMastery: (newlyMasteredIds: string[], stillIncorrectIds: string[]) => void;
-  onOpenDay: (day: number) => void;
+  onOpenDay: (subject: PaperOneSubjectSlug, day: number) => void;
   onDrillModeChange?: (active: boolean) => void;
   initialNcertChapter?: string;
   onConsumeInitialNcertChapter?: () => void;
@@ -47,6 +49,7 @@ interface MistakesBookmarksViewProps {
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
 
 export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
+  activeSubject,
   attempts,
   extras,
   getAuthToken,
@@ -64,7 +67,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
   // List filters & grouping
   const [tab, setTab] = useState<MistakeFilterTab>('all');
-  const [subject, setSubject] = useState<ScienceSubject | ''>('');
+  const [subject, setSubject] = useState<PaperOneSubjectSlug | ''>('');
   const [ncertChapter, setNcertChapter] = useState('');
   const [groupByChapter, setGroupByChapter] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
@@ -302,14 +305,18 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           <div className="lg:col-span-8 space-y-5">
             <article className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-8 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E5952]">
-                <div>
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-semibold text-[#23211E] tabular-nums">
                     Day {String(currentQ.day).padStart(2, '0')} Q{currentQ.order}
-                  </span>{' '}
-                  <span aria-hidden="true">·</span>{' '}
-                  <span className="font-medium text-[#23211E]">{currentQ.subject}</span>{' '}
-                  <span aria-hidden="true">·</span> {currentQ.topic}{' '}
-                  <span aria-hidden="true">·</span> {currentQ.ncertChapter}
+                  </span>
+                  <SubjectBadge subject={currentQ.subject} compact />
+                  <DifficultyBadge
+                    difficulty={currentQ.difficulty}
+                    difficultyTier={currentQ.difficultyTier}
+                  />
+                  <span>
+                    {currentQ.topic} <span aria-hidden="true">·</span> {currentQ.ncertChapter}
+                  </span>
                 </div>
 
                 <button
@@ -708,13 +715,16 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-7 space-y-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="text-[#5E5952]">
+                  <div className="flex flex-wrap items-center gap-2 text-[#5E5952]">
                     <span className="font-mono font-semibold text-[#23211E] tabular-nums">
                       #{rev.order}
-                    </span>{' '}
-                    <span aria-hidden="true">·</span> {rev.subject}{' '}
-                    <span aria-hidden="true">·</span> {rev.topic}{' '}
-                    <span aria-hidden="true">·</span> {rev.difficulty}
+                    </span>
+                    <SubjectBadge subject={rev.subject} compact />
+                    <DifficultyBadge
+                      difficulty={rev.difficulty}
+                      difficultyTier={rev.difficultyTier}
+                    />
+                    <span>{rev.topic}</span>
                   </div>
 
                   <div className="flex items-center gap-3">
@@ -853,7 +863,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => onOpenDay(1)}
+              onClick={() => onOpenDay(activeSubject, 1)}
               className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <span>Start Day 01 Practice</span>
@@ -945,13 +955,13 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
               <select
                 id="mistakes-subject"
                 value={subject}
-                onChange={(e) => setSubject(e.target.value as ScienceSubject | '')}
+                onChange={(e) => setSubject(e.target.value as PaperOneSubjectSlug | '')}
                 className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs sm:text-sm text-[#23211E] focus:outline-none focus:border-[#254D34]"
               >
-                <option value="">All Subjects</option>
-                {ALLOWED_SUBJECTS.map((subj) => (
-                  <option key={subj} value={subj}>
-                    {subj}
+                <option value="">All 5 Paper-I Subjects</option>
+                {PAPER_ONE_SUBJECTS.map((subj) => (
+                  <option key={subj.slug} value={subj.slug}>
+                    {subj.name}
                   </option>
                 ))}
               </select>
@@ -1069,7 +1079,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           <div className="pt-2">
             <button
               type="button"
-              onClick={() => onOpenDay(1)}
+              onClick={() => onOpenDay(activeSubject, 1)}
               className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer"
             >
               <span>Practice Day 01</span>
@@ -1105,21 +1115,25 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
             >
               {/* Unboxed Metadata + Status Row */}
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-                <div className="text-xs text-[#5E5952] leading-relaxed">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E5952] leading-relaxed">
                   <span className="font-mono font-semibold text-[#23211E] tabular-nums">
                     Day {String(item.day).padStart(2, '0')} Q{item.order}
-                  </span>{' '}
-                  <span aria-hidden="true">·</span>{' '}
-                  <span className="font-medium text-[#23211E]">{item.subject}</span>{' '}
-                  <span aria-hidden="true">·</span> {item.topic}{' '}
-                  <span aria-hidden="true">·</span> {item.difficulty}
-                  {!groupByChapter && (
-                    <>
-                      {' '}
-                      <span aria-hidden="true">·</span>{' '}
-                      <span className="text-[#264962] font-medium">{item.ncertChapter}</span>
-                    </>
-                  )}
+                  </span>
+                  <SubjectBadge subject={item.subject} compact />
+                  <DifficultyBadge
+                    difficulty={item.difficulty}
+                    difficultyTier={item.difficultyTier}
+                  />
+                  <span>
+                    {item.topic}
+                    {!groupByChapter && (
+                      <>
+                        {' '}
+                        <span aria-hidden="true">·</span>{' '}
+                        <span className="text-[#264962] font-medium">{item.ncertChapter}</span>
+                      </>
+                    )}
+                  </span>
                 </div>
 
                 {/* Explicit Icon + Text Statuses (no static pill boxes) */}
@@ -1204,7 +1218,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onOpenDay(item.day)}
+                  onClick={() => onOpenDay(item.subject, item.day)}
                   className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
                 >
                   Open Day {String(item.day).padStart(2, '0')}
@@ -1275,7 +1289,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => onOpenDay(item.day)}
+                        onClick={() => onOpenDay(item.subject, item.day)}
                         className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white border border-[#C9DCE8] font-medium text-[#264962] hover:bg-[#F8FBFD] cursor-pointer whitespace-nowrap self-start sm:self-center"
                       >
                         Continue Day {String(item.day).padStart(2, '0')}

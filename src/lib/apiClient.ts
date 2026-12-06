@@ -8,19 +8,21 @@ import {
   gradeMistakesDrillSession,
 } from './mistakesLogic';
 import { groupWeakAreasByNcertChapter } from './ncertMapping';
+import { getSubjectMeta, type PaperOneSubjectConfig } from '../data/subjects';
 import type {
   BankSummaryResponse,
   DayCurriculumBlueprint,
   DifficultyLevel,
+  DifficultyTier,
   GradedQuizResult,
   MistakeBookmarkItem,
   MistakesDrillResult,
   NcertChapterWeakness,
   OptionKey,
+  PaperOneSubjectSlug,
   PublicQuestion,
   QuestionAuditRecord,
   QuestionRecord,
-  ScienceSubject,
   SourceClassification,
   StoredQuizAttempt,
   StudyExtrasState,
@@ -31,11 +33,14 @@ export interface AuditLogRow {
   id: string;
   day: number;
   order: number;
-  subject: ScienceSubject;
+  subject: PaperOneSubjectSlug;
+  subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
+  difficultyTier: DifficultyTier;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
+  pyqYear: number | null;
   sourceReference: string;
   verificationStatus: VerificationStatus;
   stemPreview: string;
@@ -45,6 +50,12 @@ export interface AuditLogRow {
 export interface SessionDetailResponse {
   blueprint: DayCurriculumBlueprint;
   pendingAudit: boolean;
+  questions: PublicQuestion[];
+}
+
+export interface SubjectPracticeSessionResponse {
+  subject: PaperOneSubjectConfig;
+  totalInBank: number;
   questions: PublicQuestion[];
 }
 
@@ -95,34 +106,40 @@ export async function fetchBankSummary(): Promise<BankSummaryResponse | null> {
   return bank.getBankSummary();
 }
 
-export async function fetchSessionBlueprints(): Promise<DayCurriculumBlueprint[]> {
-  const remote = await fetchJsonIfAvailable<{ sessions: DayCurriculumBlueprint[] }>('/api/sessions');
+export async function fetchSessionBlueprints(
+  subject: PaperOneSubjectSlug = 'general-science'
+): Promise<DayCurriculumBlueprint[]> {
+  const remote = await fetchJsonIfAvailable<{ sessions: DayCurriculumBlueprint[] }>(
+    `/api/subjects/${subject}/sessions`
+  );
   if (remote.ok) return Array.isArray(remote.data.sessions) ? remote.data.sessions : [];
   if (!remote.staticFallback) return [];
 
   const bank = await import('../data/questions');
-  return bank.getFiftyDayBlueprints();
+  return bank.getSubjectBlueprints(subject);
 }
 
 export async function fetchDaySession(
   day: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  subject: PaperOneSubjectSlug = 'general-science'
 ): Promise<SessionDetailResponse> {
-  const remote = await fetchJsonIfAvailable<SessionDetailResponse>(`/api/sessions/${day}`, {
-    signal,
-  });
+  const remote = await fetchJsonIfAvailable<SessionDetailResponse>(
+    `/api/subjects/${subject}/sessions/${day}`,
+    { signal }
+  );
   if (remote.ok) return remote.data;
   if (!remote.staticFallback) {
     throw new Error(remote.error || `Unable to load Day ${day}.`);
   }
 
   const bank = await import('../data/questions');
-  const blueprints = bank.getFiftyDayBlueprints();
+  const blueprints = bank.getSubjectBlueprints(subject);
   const blueprint = blueprints.find((b) => b.day === day);
   if (!blueprint) {
     throw new Error(`Day ${day} was not found.`);
   }
-  const questions = bank.getQuestionsForDay(day);
+  const questions = bank.getQuestionsForSubjectDay(subject, day);
   if (questions.length === 0) {
     return { blueprint, pendingAudit: true, questions: [] };
   }
@@ -133,10 +150,76 @@ export async function fetchDaySession(
   };
 }
 
+export async function fetchSubjectPracticeSession(
+  subject: PaperOneSubjectSlug,
+  signal?: AbortSignal
+): Promise<SubjectPracticeSessionResponse> {
+  const remote = await fetchJsonIfAvailable<SubjectPracticeSessionResponse>(
+    `/api/practice/subject/${subject}`,
+    { signal }
+  );
+  if (remote.ok) return remote.data;
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load subject practice session.');
+  }
+
+  const bank = await import('../data/questions');
+  const questions = bank.getQuestionsForSubject(subject, 20);
+  const totalInBank = bank.ALL_VERIFIED_QUESTIONS.filter((q) => q.subject === subject).length;
+  return {
+    subject: getSubjectMeta(subject),
+    totalInBank,
+    questions: questions.map(stripQuestionForClient),
+  };
+}
+
+export async function gradeSubjectPracticeQuiz(
+  subject: PaperOneSubjectSlug,
+  questionIds: string[],
+  answers: Record<string, OptionKey | null>,
+  authToken?: string
+): Promise<GradedQuizResult> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+  const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>(
+    '/api/practice/subject/grade',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ subject, questionIds, answers }),
+    }
+  );
+  if (remote.ok) {
+    if (!remote.data.result) throw new Error('Server grading returned an empty result.');
+    return remote.data.result;
+  }
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Subject practice grading failed.');
+  }
+
+  const bank = await import('../data/questions');
+  const questionMap = new Map(bank.ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+  const matched = questionIds
+    .map((id) => questionMap.get(id))
+    .filter((q): q is QuestionRecord => Boolean(q && q.subject === subject));
+
+  if (matched.length === 0) {
+    throw new Error('No verified questions found for this subject practice session.');
+  }
+  const meta = getSubjectMeta(subject);
+  return gradeSession(matched, answers, new Date().toISOString(), {
+    dayOverride: 0,
+    practiceSubject: subject,
+    sessionLabel: `${meta.name} Practice`,
+  });
+}
+
 export async function gradeDayQuiz(
   day: number,
   answers: Record<string, OptionKey | null>,
-  authToken?: string
+  authToken?: string,
+  subject: PaperOneSubjectSlug = 'general-science'
 ): Promise<GradedQuizResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
@@ -144,7 +227,7 @@ export async function gradeDayQuiz(
   const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>('/api/quiz/grade', {
     method: 'POST',
     headers,
-    body: JSON.stringify({ day, answers }),
+    body: JSON.stringify({ day, subject, answers }),
   });
   if (remote.ok) {
     if (!remote.data.result) throw new Error('Server grading returned an empty result.');
@@ -155,25 +238,42 @@ export async function gradeDayQuiz(
   }
 
   const bank = await import('../data/questions');
-  const questions = bank.getQuestionsForDay(day);
+  const questions = bank.getQuestionsForSubjectDay(subject, day);
   if (questions.length === 0) {
-    throw new Error(`Day ${day} is pending audit and cannot be graded yet.`);
+    throw new Error(`Day ${day} is unavailable and cannot be graded yet.`);
   }
-  return gradeSession(questions, answers);
+  const meta = getSubjectMeta(subject);
+  return gradeSession(questions, answers, new Date().toISOString(), {
+    dayOverride: day,
+    practiceSubject: subject,
+    sessionLabel: `${meta.shortName} · Day ${String(day).padStart(2, '0')}`,
+  });
 }
 
 export async function reviewHistoricalDayQuiz(
   day: number,
   answers: Record<string, OptionKey | null>,
-  authToken?: string
+  authToken?: string,
+  options?: { practiceSubject?: PaperOneSubjectSlug; questionIds?: string[] }
 ): Promise<GradedQuizResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
+  const payload: {
+    day: number;
+    answers: Record<string, OptionKey | null>;
+    practiceSubject?: PaperOneSubjectSlug;
+    questionIds?: string[];
+  } = { day, answers };
+  if (options?.practiceSubject) payload.practiceSubject = options.practiceSubject;
+  if (options?.questionIds && options.questionIds.length > 0) {
+    payload.questionIds = options.questionIds;
+  }
+
   const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>('/api/quiz/review', {
     method: 'POST',
     headers,
-    body: JSON.stringify({ day, answers }),
+    body: JSON.stringify(payload),
   });
   if (remote.ok) {
     if (!remote.data.result) throw new Error('Unable to load explanations for this attempt.');
@@ -184,11 +284,41 @@ export async function reviewHistoricalDayQuiz(
   }
 
   const bank = await import('../data/questions');
-  const questions = bank.getQuestionsForDay(day);
+  if (day === 0) {
+    const questionMap = new Map(bank.ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+    const questions =
+      options?.questionIds && options.questionIds.length > 0
+        ? options.questionIds
+            .map((id) => questionMap.get(id))
+            .filter((q): q is QuestionRecord => Boolean(q))
+        : options?.practiceSubject
+        ? bank.getQuestionsForSubject(options.practiceSubject, 20)
+        : Object.keys(answers)
+            .map((id) => questionMap.get(id))
+            .filter((q): q is QuestionRecord => Boolean(q));
+
+    if (questions.length === 0) {
+      throw new Error('No verified questions exist for this subject attempt.');
+    }
+    const meta = options?.practiceSubject ? getSubjectMeta(options.practiceSubject) : null;
+    return gradeSession(questions, answers, new Date().toISOString(), {
+      dayOverride: 0,
+      practiceSubject: options?.practiceSubject,
+      sessionLabel: meta ? `${meta.name} Practice` : 'Subject Practice',
+    });
+  }
+
+  const subject = options?.practiceSubject ?? 'general-science';
+  const questions = bank.getQuestionsForSubjectDay(subject, day);
   if (questions.length === 0) {
     throw new Error(`No verified questions exist for Day ${day}.`);
   }
-  return gradeSession(questions, answers);
+  const meta = getSubjectMeta(subject);
+  return gradeSession(questions, answers, new Date().toISOString(), {
+    dayOverride: day,
+    practiceSubject: subject,
+    sessionLabel: `${meta.shortName} · Day ${String(day).padStart(2, '0')}`,
+  });
 }
 
 export async function fetchAuditLogRecords(
@@ -218,10 +348,13 @@ export async function fetchAuditLogRecords(
     day: q.day,
     order: q.order,
     subject: q.subject,
+    subtopic: q.subtopic,
     topic: q.topic,
     difficulty: q.difficulty,
+    difficultyTier: q.difficultyTier,
     sourceClassification: q.sourceClassification,
     sourceYear: q.sourceYear,
+    pyqYear: q.pyqYear,
     sourceReference: q.sourceReference,
     verificationStatus: q.verificationStatus,
     stemPreview: q.stem.length > 135 ? `${q.stem.slice(0, 132)}...` : q.stem,
@@ -245,6 +378,7 @@ export async function fetchAuditLogRecords(
     records = records.filter(
       (r) =>
         r.id.toLowerCase().includes(needle) ||
+        r.subtopic.toLowerCase().includes(needle) ||
         r.topic.toLowerCase().includes(needle) ||
         r.sourceReference.toLowerCase().includes(needle) ||
         r.stemPreview.toLowerCase().includes(needle)

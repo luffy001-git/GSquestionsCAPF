@@ -36,10 +36,36 @@ function createAnswersMapSchema(maxKeys: number) {
     );
 }
 
+export const SubjectSlugParamSchema = z.enum([
+  'mental-ability',
+  'general-science',
+  'polity-economy',
+  'history',
+  'geography',
+]);
+
 export const GradePayloadSchema = z
   .object({
     day: z.number().int().min(1).max(50),
+    subject: SubjectSlugParamSchema.optional(),
     answers: createAnswersMapSchema(25),
+  })
+  .strict();
+
+export const SubjectPracticeGradePayloadSchema = z
+  .object({
+    subject: SubjectSlugParamSchema,
+    questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).min(1).max(25),
+    answers: createAnswersMapSchema(25),
+  })
+  .strict();
+
+export const ReviewPayloadSchema = z
+  .object({
+    day: z.number().int().min(0).max(50),
+    answers: createAnswersMapSchema(25),
+    practiceSubject: SubjectSlugParamSchema.optional(),
+    questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).max(25).optional(),
   })
   .strict();
 
@@ -49,7 +75,7 @@ export const MistakesResolvePayloadSchema = z
       .array(
         z
           .object({
-            day: z.number().int().min(1).max(50),
+            day: z.number().int().min(0).max(50),
             answers: createAnswersMapSchema(25),
             submittedAt: z.string().min(4).max(40),
           })
@@ -88,7 +114,7 @@ export const NcertWeakChaptersPayloadSchema = z
       .array(
         z
           .object({
-            day: z.number().int().min(1).max(50),
+            day: z.number().int().min(0).max(50),
             answers: createAnswersMapSchema(25),
             submittedAt: z.string().min(4).max(40),
           })
@@ -261,6 +287,7 @@ export function createSecurityHeadersMiddleware(isProd = false) {
 
     if (
       req.path.startsWith('/api/quiz') ||
+      req.path.startsWith('/api/practice') ||
       req.path.startsWith('/api/mistakes') ||
       req.path.startsWith('/api/progress')
     ) {

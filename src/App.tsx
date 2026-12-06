@@ -12,16 +12,16 @@ import {
   CalendarDays,
   LogIn,
   LogOut,
-  ShieldCheck,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from './lib/firebase';
 import {
-  fetchBankSummary,
   fetchDaySession,
   fetchSessionBlueprints,
   gradeDayQuiz,
   reviewHistoricalDayQuiz,
 } from './lib/apiClient';
+import { makeSessionKey } from './data/subjectCurricula';
+import { PAPER_ONE_SUBJECTS } from './data/subjects';
 import {
   applyDrillMasteryToExtras,
   loadStudyExtras,
@@ -42,11 +42,11 @@ import {
   subscribeUserFirestoreData,
 } from './lib/studyStore';
 import type {
-  BankSummaryResponse,
   DailySessionDraft,
   DayCurriculumBlueprint,
   GradedQuizResult,
   OptionKey,
+  PaperOneSubjectSlug,
   PublicQuestion,
   StoredQuizAttempt,
   StudyExtrasState,
@@ -64,14 +64,39 @@ const MistakesBookmarksView = lazy(() =>
     default: m.MistakesBookmarksView,
   }))
 );
-const AboutBankModal = lazy(() =>
-  import('./components/AboutBankModal').then((m) => ({ default: m.AboutBankModal }))
-);
 
 type AppTab = 'calendar' | 'practice' | 'progress' | 'mistakes';
 
+const ACTIVE_SUBJECT_STORAGE_KEY = 'knowmetry_active_subject_v1';
+const VALID_SUBJECT_SET = new Set<string>(PAPER_ONE_SUBJECTS.map((s) => s.slug));
+
+function loadStoredActiveSubject(): PaperOneSubjectSlug {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'general-science';
+    const raw = window.localStorage.getItem(ACTIVE_SUBJECT_STORAGE_KEY);
+    if (raw && VALID_SUBJECT_SET.has(raw)) {
+      return raw as PaperOneSubjectSlug;
+    }
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return 'general-science';
+}
+
+function saveStoredActiveSubject(subject: PaperOneSubjectSlug): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(ACTIVE_SUBJECT_STORAGE_KEY, subject);
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('calendar');
+  const [activeSubject, setActiveSubject] = useState<PaperOneSubjectSlug>(() =>
+    loadStoredActiveSubject()
+  );
   const [activeDay, setActiveDay] = useState<number>(1);
 
   // Auth state
@@ -79,8 +104,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Server curriculum & bank data
-  const [bankSummary, setBankSummary] = useState<BankSummaryResponse | null>(null);
+  // Server curriculum & session data
   const [blueprints, setBlueprints] = useState<DayCurriculumBlueprint[]>([]);
   const [blueprintsLoading, setBlueprintsLoading] = useState(true);
   const [sessionQuestions, setSessionQuestions] = useState<PublicQuestion[]>([]);
@@ -88,32 +112,36 @@ export default function App() {
   const [sessionError, setSessionError] = useState<string | null>(null);
 
   // Persisted study data (Firestore when signed in; browser storage fallback when guest)
-  const [drafts, setDrafts] = useState<Record<number, DailySessionDraft>>(() => {
+  const [drafts, setDrafts] = useState<Record<string, DailySessionDraft>>(() => {
     return loadLocalStudyData().drafts;
   });
   const [attempts, setAttempts] = useState<StoredQuizAttempt[]>(() => {
     return loadLocalStudyData().attempts;
   });
   const [studyExtras, setStudyExtras] = useState<StudyExtrasState>(() => loadStudyExtras());
-  const [showAboutBankModal, setShowAboutBankModal] = useState(false);
   const [mistakesDrillActive, setMistakesDrillActive] = useState(false);
   const [pendingMistakesChapter, setPendingMistakesChapter] = useState<string | null>(null);
   const [pendingReviewAttempt, setPendingReviewAttempt] = useState<StoredQuizAttempt | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  // 1. Load bank summary & 50-day syllabus blueprints from Express server (with static fallback)
+  const handleSelectSubject = useCallback((subject: PaperOneSubjectSlug) => {
+    setActiveSubject(subject);
+    saveStoredActiveSubject(subject);
+  }, []);
+
+  // 1. Load 50-day syllabus blueprints for the active subject
   useEffect(() => {
     let active = true;
-    Promise.all([fetchBankSummary(), fetchSessionBlueprints()])
-      .then(([summaryData, sessionsData]) => {
+    setBlueprintsLoading(true);
+    fetchSessionBlueprints(activeSubject)
+      .then((sessionsData) => {
         if (!active) return;
-        if (summaryData) setBankSummary(summaryData);
         if (sessionsData.length > 0) {
           setBlueprints(sessionsData);
         }
       })
       .catch(() => {
-        // Non-fatal; views handle null cleanly
+        // Non-fatal; CalendarView handles empty gracefully
       })
       .finally(() => {
         if (active) setBlueprintsLoading(false);
@@ -122,7 +150,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeSubject]);
 
   // 2. Listen to Firebase Auth state & sync Firestore study records
   useEffect(() => {
@@ -184,22 +212,22 @@ export default function App() {
     };
   }, []);
 
-  // 3. Load active day's stripped 20 questions whenever Practice view or activeDay changes
+  // 3. Load active (subject, day) stripped questions whenever Practice view changes
   useEffect(() => {
     if (activeTab !== 'practice') return;
+    if (activeDay < 1 || activeDay > 50) return;
+
     const controller = new AbortController();
     setSessionLoading(true);
     setSessionError(null);
 
-    fetchDaySession(activeDay, controller.signal)
+    fetchDaySession(activeDay, controller.signal, activeSubject)
       .then((data) => {
-        if (data.pendingAudit) {
+        if (data.pendingAudit || !Array.isArray(data.questions) || data.questions.length === 0) {
           setSessionQuestions([]);
-          setSessionError(
-            `Day ${activeDay} is queued for independent source verification and not yet open for practice.`
-          );
+          setSessionError(`Day ${activeDay} questions could not be loaded right now.`);
         } else {
-          setSessionQuestions(Array.isArray(data.questions) ? data.questions : []);
+          setSessionQuestions(data.questions);
         }
       })
       .catch((err) => {
@@ -212,7 +240,7 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [activeTab, activeDay]);
+  }, [activeTab, activeSubject, activeDay]);
 
   // Real-time progress calculation strictly from stored attempts & drafts
   const progress = useMemo(
@@ -226,30 +254,53 @@ export default function App() {
   );
 
   const activeDayAttempts = useMemo(
-    () => attempts.filter((a) => a.day === activeDay),
-    [attempts, activeDay]
+    () =>
+      attempts.filter(
+        (a) =>
+          a.day === activeDay &&
+          (a.practiceSubject ?? 'general-science') === activeSubject
+      ),
+    [attempts, activeDay, activeSubject]
   );
 
-  const handleOpenDay = useCallback((day: number) => {
-    setPendingReviewAttempt(null);
-    setActiveDay(day);
-    setActiveTab('practice');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  const activeDraft = useMemo(
+    () => drafts[makeSessionKey(activeSubject, activeDay)] ?? null,
+    [drafts, activeSubject, activeDay]
+  );
+
+  const handleOpenDay = useCallback(
+    (subject: PaperOneSubjectSlug, day: number) => {
+      setPendingReviewAttempt(null);
+      setActiveSubject(subject);
+      saveStoredActiveSubject(subject);
+      setActiveDay(day);
+      setActiveTab('practice');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
 
   const handleSaveDraft = useCallback(
-    (day: number, answers: Record<string, OptionKey | null>, currentIndex: number) => {
+    (
+      subject: PaperOneSubjectSlug,
+      day: number,
+      answers: Record<string, OptionKey | null>,
+      currentIndex: number
+    ) => {
+      if (day < 1 || day > 50) return;
       const nowIso = new Date().toISOString();
+      const key = makeSessionKey(subject, day);
       setDrafts((prev) => {
-        const existing = prev[day];
+        const existing = prev[key];
         const nextDraft: DailySessionDraft = {
           day,
+          subject,
           answers,
           currentIndex,
           startedAt: existing?.startedAt ?? nowIso,
           updatedAt: nowIso,
         };
-        const updated = { ...prev, [day]: nextDraft };
+        const updated = { ...prev, [key]: nextDraft };
 
         if (user) {
           void persistSessionDraftToFirestore(user.uid, nextDraft).catch((e) =>
@@ -267,24 +318,28 @@ export default function App() {
 
   const handleSubmitQuiz = useCallback(
     async (
+      subject: PaperOneSubjectSlug,
       day: number,
       answers: Record<string, OptionKey | null>
     ): Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }> => {
       const idToken = user ? await user.getIdToken() : undefined;
-      const graded = await gradeDayQuiz(day, answers, idToken);
-      const priorForDay = attempts.filter((a) => a.day === day).length;
-      const attemptNumber = priorForDay + 1;
       const ownerUid = user?.uid ?? 'local-learner';
 
+      const graded = await gradeDayQuiz(day, answers, idToken, subject);
+      const priorForSubjectDay = attempts.filter(
+        (a) => a.day === day && (a.practiceSubject ?? 'general-science') === subject
+      ).length;
+      const attemptNumber = priorForSubjectDay + 1;
       const storedAttempt = buildStoredAttemptRecord(ownerUid, graded, answers, attemptNumber);
+      const key = makeSessionKey(subject, day);
 
       if (user) {
         await persistQuizAttemptToFirestore(user.uid, storedAttempt);
-        void deleteSessionDraftFromFirestore(user.uid, day).catch(() => {});
+        void deleteSessionDraftFromFirestore(user.uid, day, subject).catch(() => {});
       } else {
         const nextAttempts = [...attempts, storedAttempt];
         const nextDrafts = { ...drafts };
-        delete nextDrafts[day];
+        delete nextDrafts[key];
         setAttempts(nextAttempts);
         setDrafts(nextDrafts);
         saveLocalStudyData({ drafts: nextDrafts, attempts: nextAttempts });
@@ -298,7 +353,10 @@ export default function App() {
   const handleReviewHistoricalAttempt = useCallback(
     async (attempt: StoredQuizAttempt): Promise<GradedQuizResult> => {
       const idToken = user ? await user.getIdToken() : undefined;
-      return reviewHistoricalDayQuiz(attempt.day, attempt.answers, idToken);
+      return reviewHistoricalDayQuiz(attempt.day, attempt.answers, idToken, {
+        practiceSubject: attempt.practiceSubject ?? 'general-science',
+        questionIds: attempt.day === 0 ? Object.keys(attempt.answers) : undefined,
+      });
     },
     [user]
   );
@@ -505,12 +563,12 @@ export default function App() {
 
         {activeTab === 'calendar' && (
           <CalendarView
+            activeSubject={activeSubject}
+            onSelectSubject={handleSelectSubject}
             blueprints={blueprints}
             loading={blueprintsLoading}
-            bankSummary={bankSummary}
             progress={progress}
             onOpenDay={handleOpenDay}
-            onOpenAuditLog={() => setShowAboutBankModal(true)}
           />
         )}
 
@@ -521,12 +579,13 @@ export default function App() {
         >
           {activeTab === 'practice' && (
             <QuizSessionView
+              subject={activeSubject}
               day={activeDay}
               blueprint={activeBlueprint}
               questions={sessionQuestions}
               loading={sessionLoading}
               error={sessionError}
-              draft={drafts[activeDay] ?? null}
+              draft={activeDraft}
               dayAttempts={activeDayAttempts}
               initialReviewAttempt={pendingReviewAttempt}
               onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
@@ -548,11 +607,15 @@ export default function App() {
 
           {activeTab === 'progress' && (
             <ProgressDashboard
+              activeSubject={activeSubject}
               progress={progress}
               attempts={attempts}
               onOpenDay={handleOpenDay}
               onReviewAttempt={(att) => {
+                const targetSubject = att.practiceSubject ?? 'general-science';
                 setPendingReviewAttempt(att);
+                setActiveSubject(targetSubject);
+                saveStoredActiveSubject(targetSubject);
                 setActiveDay(att.day);
                 setActiveTab('practice');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -567,6 +630,7 @@ export default function App() {
 
           {activeTab === 'mistakes' && (
             <MistakesBookmarksView
+              activeSubject={activeSubject}
               attempts={attempts}
               extras={studyExtras}
               getAuthToken={getOptionalAuthToken}
@@ -580,31 +644,6 @@ export default function App() {
             />
           )}
         </Suspense>
-
-        {/* Quiet Mobile About Bank / Audit Log Link */}
-        {showMobileBottomNav && (
-          <div className="md:hidden pt-4 pb-2 border-t border-[#E6E2DA] flex items-center justify-between gap-3 text-xs text-[#5E5952]">
-            <div className="inline-flex items-center gap-2 min-w-0">
-              <img
-                src={`${import.meta.env.BASE_URL}logo.png`}
-                alt=""
-                aria-hidden="true"
-                width={20}
-                height={20}
-                className="h-5 w-auto object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-[#FAF9F6] dark:p-0.5 dark:rounded shrink-0"
-              />
-              <span className="font-semibold text-[#23211E] truncate">ӄռօաʍɛȶʀʏ</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAboutBankModal(true)}
-              className="min-h-[36px] inline-flex items-center gap-1.5 font-medium text-[#23211E] hover:text-[#254D34] underline underline-offset-2 cursor-pointer shrink-0"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#254D34]" aria-hidden="true" />
-              <span>About Bank &amp; Audit Log</span>
-            </button>
-          </div>
-        )}
       </main>
 
       {/* Quiet Academic Footer (Desktop) */}
@@ -620,36 +659,16 @@ export default function App() {
             />
             <p>
               <span className="font-bold text-[#23211E] mr-1.5">ӄռօաʍɛȶʀʏ</span>
-              © {new Date().getFullYear()} · CAPF General Science — 50-Day PYQ Challenge
+              © {new Date().getFullYear()} · UPSC CAPF (AC) Paper I — Fifty-Day PYQ Challenge
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <span className="font-mono tabular-nums">
               Paper-I Marking: +2.00 correct · −0.67 incorrect · 0 unattempted
             </span>
-            <button
-              type="button"
-              onClick={() => setShowAboutBankModal(true)}
-              className="inline-flex items-center gap-1.5 font-medium text-[#23211E] hover:text-[#254D34] underline underline-offset-2 cursor-pointer whitespace-nowrap"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-[#254D34]" aria-hidden="true" />
-              <span>About Bank &amp; Audit Log</span>
-            </button>
           </div>
         </div>
       </footer>
-
-      {/* Relocated Audit Log inside About Bank Modal */}
-      {showAboutBankModal && (
-        <Suspense fallback={null}>
-          <AboutBankModal
-            isOpen={showAboutBankModal}
-            bankSummary={bankSummary}
-            onClose={() => setShowAboutBankModal(false)}
-            onOpenDay={handleOpenDay}
-          />
-        </Suspense>
-      )}
 
       {/* Mobile Compact Bottom Tab Navigation (58px; total sticky 110px = 13% of 844px) */}
       {showMobileBottomNav && (

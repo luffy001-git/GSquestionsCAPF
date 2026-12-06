@@ -8,9 +8,11 @@ import firebaseConfig from './firebase-applet-config.json';
 import {
   ALL_VERIFIED_QUESTIONS,
   getBankSummary,
-  getFiftyDayBlueprints,
-  getQuestionsForDay,
+  getQuestionsForSubject,
+  getQuestionsForSubjectDay,
+  getSubjectBlueprints,
 } from './src/data/questions/index';
+import { getSubjectMeta } from './src/data/subjects';
 import { gradeSession, stripQuestionForClient } from './src/lib/scoring';
 import {
   aggregateMistakesAndBookmarks,
@@ -24,7 +26,10 @@ import {
   MistakesDrillGradePayloadSchema,
   MistakesResolvePayloadSchema,
   NcertWeakChaptersPayloadSchema,
+  ReviewPayloadSchema,
   SlidingWindowRateLimiter,
+  SubjectPracticeGradePayloadSchema,
+  SubjectSlugParamSchema,
   createBasicBotProtectionMiddleware,
   createCorsMiddleware,
   createRateLimitMiddleware,
@@ -133,26 +138,69 @@ async function createServer() {
     }
   });
 
-  // 2. All 50 Daily Curriculum Sessions
-  app.get('/api/sessions', (_req: Request, res: Response) => {
+  // 2. All 50 Daily Curriculum Sessions (accepts optional ?subject=<slug>)
+  app.get('/api/sessions', (req: Request, res: Response) => {
     try {
-      res.json({ sessions: getFiftyDayBlueprints() });
+      const rawSubj = typeof req.query.subject === 'string' ? req.query.subject : 'general-science';
+      const parsedSubj = SubjectSlugParamSchema.safeParse(rawSubj);
+      const subject = parsedSubj.success ? parsedSubj.data : 'general-science';
+      res.json({ subject, sessions: getSubjectBlueprints(subject) });
     } catch {
       res.status(500).json({ error: 'Unable to load 50-day curriculum sessions.' });
     }
   });
 
-  // 3. Specific Daily Session (stripped of correctOption & explanation)
-  app.get('/api/sessions/:day', (req: Request, res: Response) => {
+  // 2b. Subject-Specific 50-Day Blueprints (Continuous Day 1..50 for each of the 6 subjects)
+  app.get('/api/subjects/:slug/sessions', (req: Request, res: Response) => {
+    const parsedSlug = SubjectSlugParamSchema.safeParse(req.params.slug);
+    if (!parsedSlug.success) {
+      return res.status(400).json({ error: 'Invalid UPSC CAPF Paper-I subject identifier.' });
+    }
+    const subject = parsedSlug.data;
+    return res.json({
+      subject,
+      sessions: getSubjectBlueprints(subject),
+    });
+  });
+
+  // 2c. Specific Subject-Day Session (stripped of correctOption & explanation)
+  app.get('/api/subjects/:slug/sessions/:day', (req: Request, res: Response) => {
+    const parsedSlug = SubjectSlugParamSchema.safeParse(req.params.slug);
+    if (!parsedSlug.success) {
+      return res.status(400).json({ error: 'Invalid UPSC CAPF Paper-I subject identifier.' });
+    }
     const parsedDay = DayParamSchema.safeParse(req.params.day);
     if (!parsedDay.success) {
       return res.status(400).json({ error: 'Day must be an integer between 1 and 50.' });
     }
 
+    const subject = parsedSlug.data;
     const dayNum = parsedDay.data;
-    const blueprints = getFiftyDayBlueprints();
+    const blueprints = getSubjectBlueprints(subject);
     const blueprint = blueprints[dayNum - 1];
-    const questions = getQuestionsForDay(dayNum);
+    const questions = getQuestionsForSubjectDay(subject, dayNum);
+
+    return res.json({
+      blueprint,
+      pendingAudit: questions.length === 0,
+      questions: questions.map(stripQuestionForClient),
+    });
+  });
+
+  // 3. Specific Daily Session (backward-compatible default General Science or ?subject=<slug>)
+  app.get('/api/sessions/:day', (req: Request, res: Response) => {
+    const parsedDay = DayParamSchema.safeParse(req.params.day);
+    if (!parsedDay.success) {
+      return res.status(400).json({ error: 'Day must be an integer between 1 and 50.' });
+    }
+    const rawSubj = typeof req.query.subject === 'string' ? req.query.subject : 'general-science';
+    const parsedSubj = SubjectSlugParamSchema.safeParse(rawSubj);
+    const subject = parsedSubj.success ? parsedSubj.data : 'general-science';
+
+    const dayNum = parsedDay.data;
+    const blueprints = getSubjectBlueprints(subject);
+    const blueprint = blueprints[dayNum - 1];
+    const questions = getQuestionsForSubjectDay(subject, dayNum);
 
     if (questions.length === 0) {
       return res.json({
@@ -169,7 +217,74 @@ async function createServer() {
     });
   });
 
-  // 4. Server-Side Quiz Grading (Official UPSC CAPF Paper-I Marking Scheme)
+  // 3b. Subject-Focused Practice Session (up to 20 verified questions for a single Paper-I subject)
+  app.get('/api/practice/subject/:slug', (req: Request, res: Response) => {
+    const parsedSlug = SubjectSlugParamSchema.safeParse(req.params.slug);
+    if (!parsedSlug.success) {
+      return res.status(400).json({ error: 'Invalid UPSC CAPF Paper-I subject identifier.' });
+    }
+
+    const slug = parsedSlug.data;
+    const subjectMeta = getSubjectMeta(slug);
+    const questions = getQuestionsForSubject(slug, 20);
+    const totalInBank = ALL_VERIFIED_QUESTIONS.filter((q) => q.subject === slug).length;
+
+    return res.json({
+      subject: subjectMeta,
+      totalInBank,
+      questions: questions.map(stripQuestionForClient),
+    });
+  });
+
+  // 3c. Server-Side Grading for Subject-Focused Practice Session
+  app.post(
+    '/api/practice/subject/grade',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'subject-practice-grade'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+
+      const parsed = SubjectPracticeGradePayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid subject practice submission payload.' });
+      }
+
+      const { subject, questionIds, answers } = parsed.data;
+      const questionMap = new Map(ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+      const seen = new Set<string>();
+      const matched: QuestionRecord[] = [];
+      for (const id of questionIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const found = questionMap.get(id);
+        if (found && found.subject === subject) {
+          matched.push(found);
+        }
+      }
+
+      if (matched.length === 0) {
+        return res.status(404).json({ error: 'No verified questions matched this subject session.' });
+      }
+
+      const subjectMeta = getSubjectMeta(subject);
+      const sanitizedAnswers = sanitizeAnswersForQuestions(matched, answers);
+      const graded = gradeSession(matched, sanitizedAnswers, new Date().toISOString(), {
+        dayOverride: 0,
+        practiceSubject: subject,
+        sessionLabel: `${subjectMeta.name} Practice`,
+      });
+
+      return res.json({
+        verifiedByServer: true,
+        authenticatedUid: authResult.uid,
+        result: graded,
+      });
+    }
+  );
+
+  // 4. Server-Side Quiz Grading (Official UPSC CAPF Paper-I Marking Scheme for any Subject + Day 1..50)
   app.post(
     '/api/quiz/grade',
     createRateLimitMiddleware(quizWriteRateLimiter, 'quiz-grade'),
@@ -185,15 +300,21 @@ async function createServer() {
       }
 
       const { day, answers } = parsed.data;
-      const questions = getQuestionsForDay(day);
+      const subject = parsed.data.subject ?? 'general-science';
+      const questions = getQuestionsForSubjectDay(subject, day);
       if (questions.length !== 20) {
         return res.status(404).json({
-          error: `Day ${day} is currently pending source verification and cannot be graded yet.`,
+          error: `Day ${day} is currently unavailable and cannot be graded.`,
         });
       }
 
+      const meta = getSubjectMeta(subject);
       const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
-      const graded = gradeSession(questions, sanitizedAnswers);
+      const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+        dayOverride: day,
+        practiceSubject: subject,
+        sessionLabel: `${meta.shortName} · Day ${String(day).padStart(2, '0')}`,
+      });
       return res.json({
         verifiedByServer: true,
         authenticatedUid: authResult.uid,
@@ -202,7 +323,7 @@ async function createServer() {
     }
   );
 
-  // 5. Server-Side Historical Attempt Review (rehydrates explanations & NCERT references)
+  // 5. Server-Side Historical Attempt Review (supports all 6 subjects × Days 1..50 & legacy Day 0)
   app.post(
     '/api/quiz/review',
     createRateLimitMiddleware(quizWriteRateLimiter, 'quiz-review'),
@@ -212,19 +333,55 @@ async function createServer() {
         return res.status(401).json({ error: 'Invalid authentication token.' });
       }
 
-      const parsed = GradePayloadSchema.safeParse(req.body);
+      const parsed = ReviewPayloadSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ error: 'Invalid review request payload.' });
       }
 
-      const { day, answers } = parsed.data;
-      const questions = getQuestionsForDay(day);
-      if (questions.length !== 20) {
-        return res.status(404).json({ error: `Day ${day} questions are not yet verified.` });
+      const { day, answers, practiceSubject, questionIds } = parsed.data;
+
+      if (day === 0) {
+        const questionMap = new Map(ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+        let questions: QuestionRecord[] = [];
+        if (questionIds && questionIds.length > 0) {
+          questions = questionIds
+            .map((id) => questionMap.get(id))
+            .filter((q): q is QuestionRecord => Boolean(q));
+        } else if (practiceSubject) {
+          questions = getQuestionsForSubject(practiceSubject, 20);
+        } else {
+          questions = Object.keys(answers)
+            .map((id) => questionMap.get(id))
+            .filter((q): q is QuestionRecord => Boolean(q));
+        }
+
+        if (questions.length === 0) {
+          return res.status(404).json({ error: 'No verified questions found for this review.' });
+        }
+
+        const subjectMeta = practiceSubject ? getSubjectMeta(practiceSubject) : null;
+        const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
+        const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+          dayOverride: 0,
+          practiceSubject,
+          sessionLabel: subjectMeta ? `${subjectMeta.name} Practice` : 'Subject Practice',
+        });
+        return res.json({ result: graded });
       }
 
+      const subject = practiceSubject ?? 'general-science';
+      const questions = getQuestionsForSubjectDay(subject, day);
+      if (questions.length !== 20) {
+        return res.status(404).json({ error: `Day ${day} questions are not available.` });
+      }
+
+      const meta = getSubjectMeta(subject);
       const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
-      const graded = gradeSession(questions, sanitizedAnswers);
+      const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+        dayOverride: day,
+        practiceSubject: subject,
+        sessionLabel: `${meta.shortName} · Day ${String(day).padStart(2, '0')}`,
+      });
       return res.json({ result: graded });
     }
   );
@@ -264,6 +421,7 @@ async function createServer() {
       filtered = filtered.filter(
         (item) =>
           item.id.toLowerCase().includes(searchParam) ||
+          item.subtopic.toLowerCase().includes(searchParam) ||
           item.topic.toLowerCase().includes(searchParam) ||
           item.sourceReference.toLowerCase().includes(searchParam) ||
           item.audit.referenceText.toLowerCase().includes(searchParam) ||
@@ -276,10 +434,13 @@ async function createServer() {
       day: item.day,
       order: item.order,
       subject: item.subject,
+      subtopic: item.subtopic,
       topic: item.topic,
       difficulty: item.difficulty,
+      difficultyTier: item.difficultyTier,
       sourceClassification: item.sourceClassification,
       sourceYear: item.sourceYear,
+      pyqYear: item.pyqYear,
       sourceReference: item.sourceReference,
       verificationStatus: item.verificationStatus,
       stemPreview: item.stem.length > 130 ? `${item.stem.slice(0, 127)}...` : item.stem,
@@ -386,7 +547,7 @@ async function createServer() {
 
   const PORT = 3000;
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`CAPF General Science server running on http://0.0.0.0:${PORT}`);
+    console.log(`UPSC CAPF (AC) Paper-I server running on http://0.0.0.0:${PORT}`);
   });
 }
 
