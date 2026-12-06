@@ -394,14 +394,28 @@ export default function App() {
       {/* Strict 3-Zone Top Navigation Bar (52px mobile, 64px desktop) */}
       <header className="sticky top-0 z-30 h-[52px] md:h-16 bg-[#FAF9F6]/95 backdrop-blur border-b border-[#E6E2DA]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Single text wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('calendar')}
-            className="font-sans text-[22px] sm:text-[28px] font-extrabold tracking-wide leading-none text-[#23211E] whitespace-nowrap shrink-0 cursor-pointer"
+          {/* Zone 1: Brand logo + wordmark linked to home */}
+          <a
+            href={import.meta.env.BASE_URL}
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab('calendar');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            aria-label="KNOWMETRY Home"
+            className="group inline-flex items-center gap-2.5 sm:gap-3 shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#254D34]"
           >
-            ӄռօաʍɛȶʀʏ
-          </button>
+            <img
+              src={`${import.meta.env.BASE_URL}logo.png`}
+              alt="KNOWMETRY logo"
+              width={39}
+              height={40}
+              className="h-8 md:h-10 w-auto object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-[#FAF9F6] dark:p-1 dark:rounded-lg transition-all duration-200 group-hover:scale-105 group-hover:opacity-90"
+            />
+            <span className="font-sans text-[20px] sm:text-[26px] font-extrabold tracking-wide leading-none text-[#23211E]">
+              ӄռօաʍɛȶʀʏ
+            </span>
+          </a>
 
           {/* Zone 2: 4 clean single-line text nav links (Desktop) */}
           <nav
@@ -550,11 +564,21 @@ export default function App() {
         {/* Quiet Mobile About Bank / Audit Log Link */}
         {showMobileBottomNav && (
           <div className="md:hidden pt-4 pb-2 border-t border-[#E6E2DA] flex items-center justify-between gap-3 text-xs text-[#5E5952]">
-            <span>UPSC CAPF General Science</span>
+            <div className="inline-flex items-center gap-2 min-w-0">
+              <img
+                src={`${import.meta.env.BASE_URL}logo.png`}
+                alt=""
+                aria-hidden="true"
+                width={20}
+                height={20}
+                className="h-5 w-auto object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-[#FAF9F6] dark:p-0.5 dark:rounded shrink-0"
+              />
+              <span className="font-semibold text-[#23211E] truncate">ӄռօաʍɛȶʀʏ</span>
+            </div>
             <button
               type="button"
               onClick={() => setShowAboutBankModal(true)}
-              className="min-h-[36px] inline-flex items-center gap-1.5 font-medium text-[#23211E] hover:text-[#254D34] underline underline-offset-2 cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 font-medium text-[#23211E] hover:text-[#254D34] underline underline-offset-2 cursor-pointer shrink-0"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-[#254D34]" aria-hidden="true" />
               <span>About Bank &amp; Audit Log</span>
@@ -566,10 +590,19 @@ export default function App() {
       {/* Quiet Academic Footer (Desktop) */}
       <footer className="hidden md:block border-t border-[#E6E2DA] bg-[#FAF9F6] py-6">
         <div className="max-w-6xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#5E5952]">
-          <p>
-            CAPF General Science — 50-Day PYQ Challenge · Strictly General Science (Physics,
-            Chemistry, Biology, Physiology, Ecology &amp; Applied Science)
-          </p>
+          <div className="flex items-center gap-3">
+            <img
+              src={`${import.meta.env.BASE_URL}logo.png`}
+              alt="KNOWMETRY logo"
+              width={24}
+              height={24}
+              className="h-6 w-auto object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-[#FAF9F6] dark:p-0.5 dark:rounded shrink-0"
+            />
+            <p>
+              <span className="font-bold text-[#23211E] mr-1.5">ӄռօաʍɛȶʀʏ</span>
+              © {new Date().getFullYear()} · CAPF General Science — 50-Day PYQ Challenge
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-5">
             <span className="font-mono tabular-nums">
               Paper-I Marking: +2.00 correct · −0.67 incorrect · 0 unattempted
