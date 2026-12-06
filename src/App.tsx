@@ -98,6 +98,7 @@ export default function App() {
   const [showAboutBankModal, setShowAboutBankModal] = useState(false);
   const [mistakesDrillActive, setMistakesDrillActive] = useState(false);
   const [pendingMistakesChapter, setPendingMistakesChapter] = useState<string | null>(null);
+  const [pendingReviewAttempt, setPendingReviewAttempt] = useState<StoredQuizAttempt | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
   // 1. Load bank summary & 50-day syllabus blueprints from Express server (with static fallback)
@@ -230,6 +231,7 @@ export default function App() {
   );
 
   const handleOpenDay = useCallback((day: number) => {
+    setPendingReviewAttempt(null);
     setActiveDay(day);
     setActiveTab('practice');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -526,11 +528,19 @@ export default function App() {
               error={sessionError}
               draft={drafts[activeDay] ?? null}
               dayAttempts={activeDayAttempts}
+              initialReviewAttempt={pendingReviewAttempt}
+              onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
               onSaveDraft={handleSaveDraft}
               onSubmitQuiz={handleSubmitQuiz}
               onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
-              onBackToCalendar={() => setActiveTab('calendar')}
-              onOpenProgress={() => setActiveTab('progress')}
+              onBackToCalendar={() => {
+                setPendingReviewAttempt(null);
+                setActiveTab('calendar');
+              }}
+              onOpenProgress={() => {
+                setPendingReviewAttempt(null);
+                setActiveTab('progress');
+              }}
               bookmarkedIds={studyExtras.bookmarkedIds}
               onToggleBookmark={handleToggleBookmark}
             />
@@ -542,8 +552,10 @@ export default function App() {
               attempts={attempts}
               onOpenDay={handleOpenDay}
               onReviewAttempt={(att) => {
+                setPendingReviewAttempt(att);
                 setActiveDay(att.day);
                 setActiveTab('practice');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onOpenMistakesForChapter={(chapterLabel) => {
                 setPendingMistakesChapter(chapterLabel);

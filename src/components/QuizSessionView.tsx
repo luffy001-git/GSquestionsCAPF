@@ -31,6 +31,8 @@ interface QuizSessionViewProps {
   error: string | null;
   draft: DailySessionDraft | null;
   dayAttempts: StoredQuizAttempt[];
+  initialReviewAttempt?: StoredQuizAttempt | null;
+  onConsumeInitialReviewAttempt?: () => void;
   onSaveDraft: (day: number, answers: Record<string, OptionKey | null>, currentIndex: number) => void;
   onSubmitQuiz: (
     day: number,
@@ -53,6 +55,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   error,
   draft,
   dayAttempts,
+  initialReviewAttempt = null,
+  onConsumeInitialReviewAttempt,
   onSaveDraft,
   onSubmitQuiz,
   onReviewHistoricalAttempt,
@@ -66,7 +70,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const [answers, setAnswers] = useState<Record<string, OptionKey | null>>({});
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [showMobilePalette, setShowMobilePalette] = useState(false);
+  const [showPaletteDrawer, setShowPaletteDrawer] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [activeReview, setActiveReview] = useState<{
@@ -74,12 +78,67 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     attempt?: StoredQuizAttempt;
   } | null>(null);
   const [loadingReviewId, setLoadingReviewId] = useState<string | null>(null);
+  const [directReviewAttempt, setDirectReviewAttempt] = useState<StoredQuizAttempt | null>(null);
 
-  // Sync mode and draft when day changes
+  // Close palette drawer on Escape
   useEffect(() => {
+    if (!showPaletteDrawer) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowPaletteDrawer(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPaletteDrawer]);
+
+  // Direct Attempt Review Routing (e.g. clicking "Review" on a past attempt in Progress)
+  useEffect(() => {
+    if (!initialReviewAttempt || initialReviewAttempt.day !== day) return;
+
+    let cancelled = false;
+    const targetAttempt = initialReviewAttempt;
+    setDirectReviewAttempt(targetAttempt);
+    setLoadingReviewId(targetAttempt.id);
     setSubmitError(null);
     setShowConfirmModal(false);
-    setShowMobilePalette(false);
+    setShowPaletteDrawer(false);
+
+    onReviewHistoricalAttempt(targetAttempt)
+      .then((result) => {
+        if (cancelled) return;
+        setActiveReview({ result, attempt: targetAttempt });
+        setMode('review');
+        setLoadingReviewId(null);
+        setDirectReviewAttempt(null);
+        onConsumeInitialReviewAttempt?.();
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setSubmitError(
+          err instanceof Error ? err.message : 'Unable to load explanations for this attempt.'
+        );
+        setMode(dayAttempts.length > 0 ? 'overview' : 'active');
+        setLoadingReviewId(null);
+        setDirectReviewAttempt(null);
+        onConsumeInitialReviewAttempt?.();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialReviewAttempt, day]);
+
+  // Sync mode and draft when day changes (skipping reset when a direct attempt review is pending for this day)
+  useEffect(() => {
+    if (initialReviewAttempt && initialReviewAttempt.day === day) {
+      return;
+    }
+
+    setSubmitError(null);
+    setShowConfirmModal(false);
+    setShowPaletteDrawer(false);
     setActiveReview(null);
 
     const hasDraft = draft && Object.keys(draft.answers).length > 0;
@@ -141,7 +200,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     if (Object.keys(answers).length > 0) {
       onSaveDraft(day, answers, bounded);
     }
-    setShowMobilePalette(false);
+    setShowPaletteDrawer(false);
   };
 
   const handleConfirmSubmit = async () => {
@@ -185,6 +244,47 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setMode('active');
   };
 
+  // Direct attempt review loading state (prevents flashing Day Overview when routing from Progress)
+  if (directReviewAttempt || (initialReviewAttempt && initialReviewAttempt.day === day)) {
+    const target = directReviewAttempt ?? initialReviewAttempt;
+    return (
+      <div className="py-16 text-center space-y-3">
+        <p className="font-display text-xl text-[#23211E]">
+          Loading Day {String(day).padStart(2, '0')} · Attempt #{target?.attemptNumber ?? 1} Review…
+        </p>
+        <p className="text-sm text-[#5E5952]">
+          Preparing your question-by-question explanations and NCERT references.
+        </p>
+      </div>
+    );
+  }
+
+  // Review Mode (renders immediately once activeReview is ready, even before draft questions reload)
+  if (mode === 'review' && activeReview) {
+    return (
+      <QuizReviewView
+        result={activeReview.result}
+        dayTitle={blueprint?.title ?? `Day ${String(day).padStart(2, '0')} General Science`}
+        attemptMeta={
+          activeReview.attempt
+            ? {
+                attemptNumber: activeReview.attempt.attemptNumber,
+                submittedAt: activeReview.attempt.submittedAt,
+              }
+            : undefined
+        }
+        allDayAttempts={dayAttempts}
+        activeAttemptId={activeReview.attempt?.id}
+        onSelectAttempt={handleOpenHistoricalAttempt}
+        onRetake={handleStartRetake}
+        onBackToCalendar={onBackToCalendar}
+        onOpenProgress={onOpenProgress}
+        bookmarkedIds={bookmarkedIds}
+        onToggleBookmark={onToggleBookmark}
+      />
+    );
+  }
+
   if (loading) {
     return (
       <div className="py-16 text-center space-y-3">
@@ -216,32 +316,6 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           Return to 50-Day Calendar
         </button>
       </div>
-    );
-  }
-
-  // Review Mode
-  if (mode === 'review' && activeReview) {
-    return (
-      <QuizReviewView
-        result={activeReview.result}
-        dayTitle={blueprint.title}
-        attemptMeta={
-          activeReview.attempt
-            ? {
-                attemptNumber: activeReview.attempt.attemptNumber,
-                submittedAt: activeReview.attempt.submittedAt,
-              }
-            : undefined
-        }
-        allDayAttempts={dayAttempts}
-        activeAttemptId={activeReview.attempt?.id}
-        onSelectAttempt={handleOpenHistoricalAttempt}
-        onRetake={handleStartRetake}
-        onBackToCalendar={onBackToCalendar}
-        onOpenProgress={onOpenProgress}
-        bookmarkedIds={bookmarkedIds}
-        onToggleBookmark={onToggleBookmark}
-      />
     );
   }
 
@@ -346,38 +420,68 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   // Active Distraction-Free Quiz Mode
   return (
     <div className="pb-24 md:pb-12 pt-1">
-      {/* Compact Session Header Bar (single row on mobile & desktop) */}
-      <div className="flex items-center justify-between gap-2.5 sm:gap-3 pb-3.5 sm:pb-4 mb-5 sm:mb-6 border-b border-[#E6E2DA]">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+      {/* Compact Session Header Bar (zero mid-word clipping on 320px–430px + tablet palette trigger) */}
+      <div className="flex items-center justify-between gap-2 sm:gap-3 pb-3.5 sm:pb-4 mb-5 sm:mb-6 border-b border-[#E6E2DA]">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBackToCalendar}
             aria-label="Back to 50-Day Calendar"
-            className="min-h-[40px] min-w-[40px] rounded-xl bg-white border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer shrink-0"
+            className="min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl bg-white border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="font-mono text-[11px] sm:text-xs text-[#5E5952] tabular-nums truncate">
-              Day {String(day).padStart(2, '0')} · Question {currentIndex + 1}/{questions.length} ·{' '}
-              {attemptedCount} Attempted
-            </p>
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 font-mono text-[11px] sm:text-xs text-[#5E5952] tabular-nums">
+              <span className="shrink-0 whitespace-nowrap">
+                <span className="sm:hidden">D</span>
+                <span className="hidden sm:inline">Day </span>
+                {String(day).padStart(2, '0')} ·{' '}
+                <span className="sm:hidden">Q</span>
+                <span className="hidden sm:inline">Question </span>
+                {currentIndex + 1}/{questions.length}
+              </span>
+              <span
+                className="shrink-0 inline-flex items-center rounded-md bg-[#EBF2EC] border border-[#C8DACB] px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold text-[#254D34] whitespace-nowrap leading-none"
+                aria-label={`${attemptedCount} of ${questions.length} attempted`}
+              >
+                <span className="sm:hidden">
+                  {attemptedCount}/{questions.length}
+                </span>
+                <span className="hidden sm:inline">{attemptedCount} Attempted</span>
+              </span>
+            </div>
             <h1 className="font-display text-sm sm:text-lg font-semibold text-[#23211E] truncate">
               {blueprint.title}
             </h1>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowConfirmModal(true)}
-          aria-label="Submit Test"
-          className="min-h-[40px] sm:min-h-[42px] px-3 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
-          <span className="sm:hidden">Submit</span>
-          <span className="hidden sm:inline">Submit Test</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Tablet Question Palette Toggle (768px–1023px) */}
+          <button
+            type="button"
+            onClick={() => setShowPaletteDrawer(true)}
+            aria-label={`Open Question Palette (${attemptedCount} of ${questions.length} answered)`}
+            className="hidden md:inline-flex lg:hidden min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-[#23211E] text-xs sm:text-sm font-medium hover:bg-[#F3F1EC] items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Grid className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
+            <span className="font-mono tabular-nums">
+              Palette ({attemptedCount}/{questions.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowConfirmModal(true)}
+            aria-label="Submit Test"
+            className="min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+            <span className="sm:hidden">Submit</span>
+            <span className="hidden sm:inline">Submit Test</span>
+          </button>
+        </div>
       </div>
 
       {/* Linear Session Progress Bar */}
@@ -511,9 +615,21 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               <span>Previous</span>
             </button>
 
-            <span className="font-mono text-xs text-[#5E5952] tabular-nums">
-              {currentIndex + 1} / {questions.length}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+                {currentIndex + 1} / {questions.length}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPaletteDrawer(true)}
+                className="lg:hidden min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-mono font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+              >
+                <Grid className="w-3.5 h-3.5 text-[#5E5952]" aria-hidden="true" />
+                <span>
+                  Palette ({attemptedCount}/{questions.length})
+                </span>
+              </button>
+            </div>
 
             {currentIndex < questions.length - 1 ? (
               <button
@@ -617,7 +733,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setShowMobilePalette(true)}
+          onClick={() => setShowPaletteDrawer(true)}
           className="min-h-[44px] px-3.5 rounded-xl border border-[#E6E2DA] bg-white text-xs font-mono font-medium text-[#23211E] tabular-nums inline-flex items-center gap-1.5 cursor-pointer"
         >
           <Grid className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
@@ -646,16 +762,19 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         )}
       </div>
 
-      {/* Mobile Palette Bottom Sheet */}
-      {showMobilePalette && (
+      {/* Responsive Question Palette Sheet (Mobile) / Slide-Over Drawer (Tablet 768px–1023px) */}
+      {showPaletteDrawer && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:hidden"
+          className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:items-stretch md:justify-end lg:hidden"
           role="dialog"
           aria-modal="true"
           aria-label="Question Palette"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowPaletteDrawer(false);
+          }}
         >
-          <div className="w-full bg-white rounded-t-3xl p-5 pb-7 space-y-5 max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
+          <div className="w-full md:w-[360px] bg-white rounded-t-3xl md:rounded-none md:rounded-l-2xl p-5 sm:p-6 pb-7 space-y-5 max-h-[82vh] md:max-h-full md:h-full overflow-y-auto shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-lg font-semibold text-[#23211E]">
                   Question Palette
@@ -666,9 +785,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setShowMobilePalette(false)}
+                onClick={() => setShowPaletteDrawer(false)}
                 aria-label="Close question palette"
-                className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E6E2DA] flex items-center justify-center text-[#23211E] cursor-pointer"
+                className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -678,21 +797,50 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               {questions.map((q, idx) => {
                 const isCurrent = idx === currentIndex;
                 const isAttempted = Boolean(answers[q.id]);
-                let cls = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA]';
+                let cls = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC]';
                 if (isCurrent) cls = 'bg-[#23211E] text-white border-[#23211E]';
-                else if (isAttempted) cls = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
+                else if (isAttempted)
+                  cls = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
 
                 return (
                   <button
                     key={q.id}
                     type="button"
                     onClick={() => handleNavigate(idx)}
+                    aria-label={`Go to Question ${idx + 1}, ${
+                      isAttempted ? 'Attempted' : 'Unanswered'
+                    }`}
                     className={`h-11 rounded-xl border font-mono text-sm tabular-nums flex items-center justify-center cursor-pointer ${cls}`}
                   >
                     {idx + 1}
                   </button>
                 );
               })}
+            </div>
+
+            <div className="pt-4 border-t border-[#F3F1EC] space-y-2 text-xs text-[#5E5952]">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-3.5 h-3.5 rounded bg-[#EBF2EC] border border-[#C8DACB]" />
+                  <span>Attempted</span>
+                </span>
+                <span className="font-mono tabular-nums text-[#23211E]">{attemptedCount}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-3.5 h-3.5 rounded bg-[#FAF9F6] border border-[#E6E2DA]" />
+                  <span>Unanswered</span>
+                </span>
+                <span className="font-mono tabular-nums text-[#23211E]">{unansweredCount}</span>
+              </div>
+            </div>
+
+            <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
+              <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
+              <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
+              <p className="font-mono text-[11px] tabular-nums">
+                Q13–17 Advanced · Q18–20 Challenging
+              </p>
             </div>
           </div>
         </div>

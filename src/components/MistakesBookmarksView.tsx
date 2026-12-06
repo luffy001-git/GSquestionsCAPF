@@ -218,37 +218,66 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
     return (
       <div className="pb-24 md:pb-12 pt-1">
-        {/* Compact Drill Header Bar */}
-        <div className="flex items-center justify-between gap-2.5 sm:gap-3 pb-3.5 sm:pb-4 mb-5 sm:mb-6 border-b border-[#E6E2DA]">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+        {/* Compact Drill Header Bar (zero mid-word clipping on mobile + tablet palette trigger) */}
+        <div className="flex items-center justify-between gap-2 sm:gap-3 pb-3.5 sm:pb-4 mb-5 sm:mb-6 border-b border-[#E6E2DA]">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setViewMode('list')}
               aria-label="Exit mistakes drill"
-              className="min-h-[40px] min-w-[40px] rounded-xl bg-white border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer shrink-0"
+              className="min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl bg-white border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <div className="min-w-0 flex-1">
-              <p className="font-mono text-[11px] sm:text-xs text-[#864427] tabular-nums truncate">
-                Mistakes Drill · Question {drillIndex + 1}/{drillQuestions.length} ·{' '}
-                {drillAttemptedCount} Answered
-              </p>
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 font-mono text-[11px] sm:text-xs text-[#864427] tabular-nums">
+                <span className="shrink-0 whitespace-nowrap">
+                  <span className="sm:hidden">Drill · Q</span>
+                  <span className="hidden sm:inline">Mistakes Drill · Question </span>
+                  {drillIndex + 1}/{drillQuestions.length}
+                </span>
+                <span
+                  className="shrink-0 inline-flex items-center rounded-md bg-[#EBF2EC] border border-[#C8DACB] px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold text-[#254D34] whitespace-nowrap leading-none"
+                  aria-label={`${drillAttemptedCount} of ${drillQuestions.length} answered`}
+                >
+                  <span className="sm:hidden">
+                    {drillAttemptedCount}/{drillQuestions.length}
+                  </span>
+                  <span className="hidden sm:inline">{drillAttemptedCount} Answered</span>
+                </span>
+              </div>
               <h1 className="font-display text-sm sm:text-lg font-semibold text-[#23211E] truncate">
                 Re-attempting Missed Questions
               </h1>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSubmitDrill}
-            disabled={drillSubmitting}
-            className="min-h-[40px] sm:min-h-[42px] px-3 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] disabled:opacity-60 inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
-            <span>{drillSubmitting ? 'Grading…' : 'Finish Drill'}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowMobilePalette(true)}
+              aria-label={`Open Drill Palette (${drillAttemptedCount} of ${drillQuestions.length} answered)`}
+              className="hidden md:inline-flex lg:hidden min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-[#23211E] text-xs sm:text-sm font-medium hover:bg-[#F3F1EC] items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Grid className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
+              <span className="font-mono tabular-nums">
+                Palette ({drillAttemptedCount}/{drillQuestions.length})
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSubmitDrill}
+              disabled={drillSubmitting}
+              className="min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] disabled:opacity-60 inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+              <span className="sm:hidden">{drillSubmitting ? 'Grading…' : 'Finish'}</span>
+              <span className="hidden sm:inline">
+                {drillSubmitting ? 'Grading…' : 'Finish Drill'}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Linear Drill Progress Bar */}
@@ -382,9 +411,21 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 <span>Previous</span>
               </button>
 
-              <span className="font-mono text-xs text-[#5E5952] tabular-nums">
-                {drillIndex + 1} / {drillQuestions.length}
-              </span>
+              <div className="flex items-center gap-3">
+                <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+                  {drillIndex + 1} / {drillQuestions.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowMobilePalette(true)}
+                  className="lg:hidden min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-mono font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+                >
+                  <Grid className="w-3.5 h-3.5 text-[#5E5952]" aria-hidden="true" />
+                  <span>
+                    Palette ({drillAttemptedCount}/{drillQuestions.length})
+                  </span>
+                </button>
+              </div>
 
               {drillIndex < drillQuestions.length - 1 ? (
                 <button
@@ -503,15 +544,18 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           )}
         </div>
 
-        {/* Mobile Drill Palette Sheet */}
+        {/* Responsive Drill Palette Sheet (Mobile) / Slide-Over Drawer (Tablet 768px–1023px) */}
         {showMobilePalette && (
           <div
-            className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:hidden"
+            className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:items-stretch md:justify-end lg:hidden"
             role="dialog"
             aria-modal="true"
             aria-label="Drill Question Palette"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowMobilePalette(false);
+            }}
           >
-            <div className="w-full bg-white rounded-t-3xl p-5 pb-7 space-y-5 max-h-[80vh] overflow-y-auto">
+            <div className="w-full md:w-[360px] bg-white rounded-t-3xl md:rounded-none md:rounded-l-2xl p-5 sm:p-6 pb-7 space-y-5 max-h-[82vh] md:max-h-full md:h-full overflow-y-auto shadow-2xl">
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="font-display text-lg font-semibold text-[#23211E]">
