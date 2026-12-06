@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -26,11 +26,18 @@ import { makeSessionKey } from './data/subjectCurricula';
 import { PAPER_ONE_SUBJECTS } from './data/subjects';
 import {
   applyDrillMasteryToExtras,
+  clearStudyExtras,
   loadStudyExtras,
   saveStudyExtras,
   toggleBookmarkInExtras,
   toggleMasteredInExtras,
 } from './lib/mistakesLogic';
+import {
+  buildWorkspaceScopeKey,
+  classifyAuthTransition,
+  isSessionWriteAllowed,
+  shouldResetActiveWorkspace,
+} from './lib/sessionIsolation';
 import { computeUserProgress } from './lib/scoring';
 import {
   buildStoredAttemptRecord,
@@ -101,11 +108,17 @@ export default function App() {
   );
   const [activeDay, setActiveDay] = useState<number>(1);
 
-  // Auth state
+  // Auth & session isolation state
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authSigningIn, setAuthSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
+
+  const authEpochRef = useRef(0);
+  const activeUidRef = useRef<string | null>(null);
+  const signingOutRef = useRef(false);
+  const unsubFirestoreRef = useRef<(() => void) | null>(null);
 
   // Server curriculum & session data
   const [blueprints, setBlueprints] = useState<DayCurriculumBlueprint[]>([]);
@@ -121,11 +134,44 @@ export default function App() {
   const [attempts, setAttempts] = useState<StoredQuizAttempt[]>(() => {
     return loadLocalStudyData().attempts;
   });
-  const [studyExtras, setStudyExtras] = useState<StudyExtrasState>(() => loadStudyExtras());
+  const [studyExtras, setStudyExtras] = useState<StudyExtrasState>(() => loadStudyExtras(null));
   const [mistakesDrillActive, setMistakesDrillActive] = useState(false);
   const [pendingMistakesChapter, setPendingMistakesChapter] = useState<string | null>(null);
   const [pendingReviewAttempt, setPendingReviewAttempt] = useState<StoredQuizAttempt | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
+  const resetWorkspaceState = useCallback(
+    (nextUid: string | null, clearActiveView: boolean): number => {
+      authEpochRef.current += 1;
+      const nextEpoch = authEpochRef.current;
+      setSessionEpoch(nextEpoch);
+
+      if (clearActiveView) {
+        setActiveTab('calendar');
+        setActiveDay(1);
+        setPendingReviewAttempt(null);
+        setPendingMistakesChapter(null);
+        setMistakesDrillActive(false);
+        setSessionQuestions([]);
+        setSessionError(null);
+        setSessionLoading(false);
+      }
+
+      if (nextUid) {
+        setDrafts({});
+        setAttempts([]);
+        setStudyExtras(loadStudyExtras(nextUid));
+      } else {
+        const guestLocal = loadLocalStudyData();
+        setDrafts(guestLocal.drafts);
+        setAttempts(guestLocal.attempts);
+        setStudyExtras(loadStudyExtras(null));
+      }
+
+      return nextEpoch;
+    },
+    []
+  );
 
   const handleSelectSubject = useCallback((subject: PaperOneSubjectSlug) => {
     setActiveSubject(subject);
@@ -157,7 +203,6 @@ export default function App() {
 
   // 2. Listen to Firebase Auth state & sync Firestore study records
   useEffect(() => {
-    let unsubFirestore: (() => void) | null = null;
     let isMounted = true;
 
     // Resolve any pending redirect sign-in result if the browser returned from an OAuth redirect
@@ -174,12 +219,32 @@ export default function App() {
 
     const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
       if (!isMounted) return;
+
+      const prevUid = activeUidRef.current;
+      const nextUid = nextUser?.uid ?? null;
+      const transition = classifyAuthTransition(prevUid, nextUid);
+
+      if (unsubFirestoreRef.current) {
+        unsubFirestoreRef.current();
+        unsubFirestoreRef.current = null;
+      }
+
+      if (prevUid && shouldResetActiveWorkspace(prevUid, nextUid)) {
+        clearStudyExtras(prevUid);
+      }
+
+      activeUidRef.current = nextUid;
       setUser(nextUser);
       setAuthReady(true);
 
-      if (unsubFirestore) {
-        unsubFirestore();
-        unsubFirestore = null;
+      let expectedEpoch = authEpochRef.current;
+      if (shouldResetActiveWorkspace(prevUid, nextUid)) {
+        expectedEpoch = resetWorkspaceState(nextUid, true);
+      } else if (transition === 'sign-in' && nextUid) {
+        authEpochRef.current += 1;
+        expectedEpoch = authEpochRef.current;
+        setSessionEpoch(expectedEpoch);
+        setStudyExtras(loadStudyExtras(nextUid));
       }
 
       if (nextUser) {
@@ -193,11 +258,22 @@ export default function App() {
           );
         }
 
-        // Migrate any guest local attempts/drafts into Firestore on first sign-in without blocking live sync
+        if (
+          !isMounted ||
+          activeUidRef.current !== nextUser.uid ||
+          authEpochRef.current !== expectedEpoch
+        ) {
+          return;
+        }
+
+        // Migrate any genuine guest local attempts/drafts into Firestore on first sign-in without blocking live sync
         const localData = loadLocalStudyData();
         if (localData.attempts.length > 0 || Object.keys(localData.drafts).length > 0) {
           let allMigrated = true;
           for (const att of localData.attempts) {
+            if (activeUidRef.current !== nextUser.uid || authEpochRef.current !== expectedEpoch) {
+              return;
+            }
             try {
               await persistQuizAttemptToFirestore(nextUser.uid, {
                 ...att,
@@ -212,6 +288,9 @@ export default function App() {
             }
           }
           for (const draft of Object.values(localData.drafts)) {
+            if (activeUidRef.current !== nextUser.uid || authEpochRef.current !== expectedEpoch) {
+              return;
+            }
             try {
               await persistSessionDraftToFirestore(nextUser.uid, draft);
             } catch (err) {
@@ -224,17 +303,50 @@ export default function App() {
           }
           if (allMigrated) {
             clearLocalStudyData();
-            if (isMounted) {
+            if (
+              isMounted &&
+              activeUidRef.current === nextUser.uid &&
+              authEpochRef.current === expectedEpoch
+            ) {
               setSyncNotice('Local study history synced to your Google account.');
             }
           }
         }
 
-        if (!isMounted) return;
-        unsubFirestore = subscribeUserFirestoreData(nextUser.uid, {
-          onDrafts: (nextDrafts) => setDrafts(nextDrafts),
-          onAttempts: (nextAttempts) => setAttempts(nextAttempts),
+        if (
+          !isMounted ||
+          activeUidRef.current !== nextUser.uid ||
+          authEpochRef.current !== expectedEpoch
+        ) {
+          return;
+        }
+
+        const boundUid = nextUser.uid;
+        unsubFirestoreRef.current = subscribeUserFirestoreData(boundUid, {
+          onDrafts: (nextDrafts) => {
+            if (
+              !isMounted ||
+              signingOutRef.current ||
+              activeUidRef.current !== boundUid ||
+              authEpochRef.current !== expectedEpoch
+            ) {
+              return;
+            }
+            setDrafts(nextDrafts);
+          },
+          onAttempts: (nextAttempts) => {
+            if (
+              !isMounted ||
+              signingOutRef.current ||
+              activeUidRef.current !== boundUid ||
+              authEpochRef.current !== expectedEpoch
+            ) {
+              return;
+            }
+            setAttempts(nextAttempts);
+          },
           onError: (err) => {
+            if (!isMounted || activeUidRef.current !== boundUid) return;
             console.error('Cloud sync listener error:', err.message);
             setAuthError('Cloud sync paused due to a connection or permission error.');
           },
@@ -243,15 +355,19 @@ export default function App() {
         const local = loadLocalStudyData();
         setDrafts(local.drafts);
         setAttempts(local.attempts);
+        setStudyExtras(loadStudyExtras(null));
       }
     });
 
     return () => {
       isMounted = false;
       unsubAuth();
-      if (unsubFirestore) unsubFirestore();
+      if (unsubFirestoreRef.current) {
+        unsubFirestoreRef.current();
+        unsubFirestoreRef.current = null;
+      }
     };
-  }, []);
+  }, [resetWorkspaceState]);
 
   // 3. Load active (subject, day) stripped questions whenever Practice view changes
   useEffect(() => {
@@ -329,9 +445,34 @@ export default function App() {
       currentIndex: number
     ) => {
       if (day < 1 || day > 50) return;
+      const expectedUid = user?.uid ?? null;
+      const expectedEpoch = sessionEpoch;
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+        })
+      ) {
+        return;
+      }
+
       const nowIso = new Date().toISOString();
       const key = makeSessionKey(subject, day);
       setDrafts((prev) => {
+        if (
+          !isSessionWriteAllowed({
+            signingOut: signingOutRef.current,
+            expectedEpoch,
+            currentEpoch: authEpochRef.current,
+            expectedUid,
+            currentUid: activeUidRef.current,
+          })
+        ) {
+          return prev;
+        }
         const existing = prev[key];
         const nextDraft: DailySessionDraft = {
           day,
@@ -343,8 +484,8 @@ export default function App() {
         };
         const updated = { ...prev, [key]: nextDraft };
 
-        if (user) {
-          void persistSessionDraftToFirestore(user.uid, nextDraft).catch((e) =>
+        if (user && expectedUid) {
+          void persistSessionDraftToFirestore(expectedUid, nextDraft).catch((e) =>
             console.error('Draft sync failed:', e instanceof Error ? e.message : 'Sync error')
           );
         } else {
@@ -354,7 +495,7 @@ export default function App() {
         return updated;
       });
     },
-    [user, attempts]
+    [user, attempts, sessionEpoch]
   );
 
   const handleSubmitQuiz = useCallback(
@@ -363,10 +504,36 @@ export default function App() {
       day: number,
       answers: Record<string, OptionKey | null>
     ): Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }> => {
+      const expectedUid = user?.uid ?? null;
+      const expectedEpoch = sessionEpoch;
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+        })
+      ) {
+        throw new Error('Session changed while submitting. Please start a fresh session.');
+      }
+
       const idToken = user ? await user.getIdToken() : undefined;
-      const ownerUid = user?.uid ?? 'local-learner';
+      const ownerUid = expectedUid ?? 'local-learner';
 
       const graded = await gradeDayQuiz(day, answers, idToken, subject);
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+        })
+      ) {
+        throw new Error('Session changed while grading.');
+      }
+
       const priorForSubjectDay = attempts.filter(
         (a) => a.day === day && (a.practiceSubject ?? 'general-science') === subject
       ).length;
@@ -374,9 +541,9 @@ export default function App() {
       const storedAttempt = buildStoredAttemptRecord(ownerUid, graded, answers, attemptNumber);
       const key = makeSessionKey(subject, day);
 
-      if (user) {
-        await persistQuizAttemptToFirestore(user.uid, storedAttempt);
-        void deleteSessionDraftFromFirestore(user.uid, day, subject).catch(() => {});
+      if (user && expectedUid) {
+        await persistQuizAttemptToFirestore(expectedUid, storedAttempt);
+        void deleteSessionDraftFromFirestore(expectedUid, day, subject).catch(() => {});
       } else {
         const nextAttempts = [...attempts, storedAttempt];
         const nextDrafts = { ...drafts };
@@ -388,45 +555,104 @@ export default function App() {
 
       return { graded, attempt: storedAttempt };
     },
-    [user, attempts, drafts]
+    [user, attempts, drafts, sessionEpoch]
   );
 
   const handleReviewHistoricalAttempt = useCallback(
     async (attempt: StoredQuizAttempt): Promise<GradedQuizResult> => {
+      const expectedUid = user?.uid ?? null;
+      const expectedEpoch = sessionEpoch;
       const idToken = user ? await user.getIdToken() : undefined;
-      return reviewHistoricalDayQuiz(attempt.day, attempt.answers, idToken, {
+      const result = await reviewHistoricalDayQuiz(attempt.day, attempt.answers, idToken, {
         practiceSubject: attempt.practiceSubject ?? 'general-science',
         questionIds: attempt.day === 0 ? Object.keys(attempt.answers) : undefined,
       });
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+        })
+      ) {
+        throw new Error('Session changed while loading review.');
+      }
+      return result;
     },
-    [user]
+    [user, sessionEpoch]
   );
 
-  const handleToggleBookmark = useCallback((questionId: string) => {
-    setStudyExtras((prev) => {
-      const next = toggleBookmarkInExtras(prev, questionId);
-      saveStudyExtras(next);
-      return next;
-    });
-  }, []);
-
-  const handleToggleMastered = useCallback((questionId: string) => {
-    setStudyExtras((prev) => {
-      const next = toggleMasteredInExtras(prev, questionId);
-      saveStudyExtras(next);
-      return next;
-    });
-  }, []);
-
-  const handleApplyDrillMastery = useCallback(
-    (newlyMasteredIds: string[], stillIncorrectIds: string[]) => {
+  const handleToggleBookmark = useCallback(
+    (questionId: string) => {
+      const expectedUid = user?.uid ?? null;
+      const expectedEpoch = sessionEpoch;
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+        })
+      ) {
+        return;
+      }
       setStudyExtras((prev) => {
-        const next = applyDrillMasteryToExtras(prev, newlyMasteredIds, stillIncorrectIds);
-        saveStudyExtras(next);
+        const next = toggleBookmarkInExtras(prev, questionId);
+        saveStudyExtras(next, expectedUid);
         return next;
       });
     },
-    []
+    [user, sessionEpoch]
+  );
+
+  const handleToggleMastered = useCallback(
+    (questionId: string) => {
+      const expectedUid = user?.uid ?? null;
+      const expectedEpoch = sessionEpoch;
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+        })
+      ) {
+        return;
+      }
+      setStudyExtras((prev) => {
+        const next = toggleMasteredInExtras(prev, questionId);
+        saveStudyExtras(next, expectedUid);
+        return next;
+      });
+    },
+    [user, sessionEpoch]
+  );
+
+  const handleApplyDrillMastery = useCallback(
+    (newlyMasteredIds: string[], stillIncorrectIds: string[]) => {
+      const expectedUid = user?.uid ?? null;
+      const expectedEpoch = sessionEpoch;
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+        })
+      ) {
+        return;
+      }
+      setStudyExtras((prev) => {
+        const next = applyDrillMasteryToExtras(prev, newlyMasteredIds, stillIncorrectIds);
+        saveStudyExtras(next, expectedUid);
+        return next;
+      });
+    },
+    [user, sessionEpoch]
   );
 
   const getOptionalAuthToken = useCallback(async () => {
@@ -456,12 +682,30 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     setAuthError(null);
     setSyncNotice(null);
+
+    const departingUid = activeUidRef.current ?? user?.uid ?? null;
+    // Sever live Firestore listeners and wipe departing user's active study views synchronously before signOut resolves
+    if (unsubFirestoreRef.current) {
+      unsubFirestoreRef.current();
+      unsubFirestoreRef.current = null;
+    }
+    if (departingUid) {
+      clearStudyExtras(departingUid);
+    }
+    activeUidRef.current = null;
+    setUser(null);
+    resetWorkspaceState(null, true);
+
     try {
       await signOut(auth);
     } catch {
       setAuthError('Unable to sign out cleanly. Please refresh.');
+    } finally {
+      signingOutRef.current = false;
     }
   };
 
@@ -614,6 +858,7 @@ export default function App() {
 
         {activeTab === 'calendar' && (
           <CalendarView
+            key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
             activeSubject={activeSubject}
             onSelectSubject={handleSelectSubject}
             blueprints={blueprints}
@@ -630,6 +875,7 @@ export default function App() {
         >
           {activeTab === 'practice' && (
             <QuizSessionView
+              key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
               subject={activeSubject}
               day={activeDay}
               blueprint={activeBlueprint}
@@ -658,6 +904,7 @@ export default function App() {
 
           {activeTab === 'progress' && (
             <ProgressDashboard
+              key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
               activeSubject={activeSubject}
               progress={progress}
               attempts={attempts}
@@ -681,6 +928,7 @@ export default function App() {
 
           {activeTab === 'mistakes' && (
             <MistakesBookmarksView
+              key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
               activeSubject={activeSubject}
               attempts={attempts}
               extras={studyExtras}

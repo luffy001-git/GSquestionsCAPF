@@ -14,6 +14,12 @@ import { formatNcertChapterLabel, resolveNcertRefForQuestion } from './ncertMapp
 
 const STUDY_EXTRAS_STORAGE_KEY = 'knowmetry_study_extras_v1';
 
+export function getStudyExtrasStorageKey(ownerUid?: string | null): string {
+  if (!ownerUid) return STUDY_EXTRAS_STORAGE_KEY;
+  const safeUid = ownerUid.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 128);
+  return safeUid ? `${STUDY_EXTRAS_STORAGE_KEY}:uid:${safeUid}` : STUDY_EXTRAS_STORAGE_KEY;
+}
+
 export function extractNcertChapterLabel(referenceText: string): string {
   if (!referenceText) return 'CAPF Paper-I Reference';
 
@@ -30,12 +36,21 @@ export function extractNcertChapterLabel(referenceText: string): string {
   return trimmed && trimmed.length <= 44 ? trimmed : 'CAPF Paper-I Reference';
 }
 
-export function loadStudyExtras(): StudyExtrasState {
+export function loadStudyExtras(
+  ownerUid?: string | null,
+  storage?: Pick<Storage, 'getItem'> | null
+): StudyExtrasState {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) {
+    const store =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage
+          : null;
+    if (!store) {
       return { bookmarkedIds: [], masteredMistakeIds: [], masteredAt: {} };
     }
-    const raw = window.localStorage.getItem(STUDY_EXTRAS_STORAGE_KEY);
+    const raw = store.getItem(getStudyExtrasStorageKey(ownerUid));
     if (!raw || raw.length > 256_000) {
       return { bookmarkedIds: [], masteredMistakeIds: [], masteredAt: {} };
     }
@@ -66,12 +81,41 @@ export function loadStudyExtras(): StudyExtrasState {
   }
 }
 
-export function saveStudyExtras(state: StudyExtrasState): void {
+export function saveStudyExtras(
+  state: StudyExtrasState,
+  ownerUid?: string | null,
+  storage?: Pick<Storage, 'setItem'> | null
+): void {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(STUDY_EXTRAS_STORAGE_KEY, JSON.stringify(state));
+    const store =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage
+          : null;
+    if (!store) return;
+    store.setItem(getStudyExtrasStorageKey(ownerUid), JSON.stringify(state));
   } catch {
     // Ignore storage quota issues in restricted browsers
+  }
+}
+
+export function clearStudyExtras(
+  ownerUid: string,
+  storage?: Pick<Storage, 'removeItem'> | null
+): void {
+  if (!ownerUid) return;
+  try {
+    const store =
+      storage !== undefined
+        ? storage
+        : typeof window !== 'undefined' && window.localStorage
+          ? window.localStorage
+          : null;
+    if (!store) return;
+    store.removeItem(getStudyExtrasStorageKey(ownerUid));
+  } catch {
+    // Ignore storage access restrictions
   }
 }
 

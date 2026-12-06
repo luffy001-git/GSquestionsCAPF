@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -81,6 +81,14 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
   const [drillError, setDrillError] = useState<string | null>(null);
   const [drillResult, setDrillResult] = useState<MistakesDrillResult | null>(null);
   const [showMobilePalette, setShowMobilePalette] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     onDrillModeChange?.(viewMode === 'drill');
@@ -187,21 +195,26 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
     setDrillError(null);
     try {
       const token = getAuthToken ? await getAuthToken() : undefined;
+      if (!isMountedRef.current) return;
       const result = await gradeMistakesDrill(
         drillQuestions.map((q) => q.questionId),
         drillAnswers,
         token
       );
+      if (!isMountedRef.current) return;
       setDrillResult(result);
       onApplyDrillMastery(result.newlyMasteredIds, result.stillIncorrectIds);
       setViewMode('drill-result');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
+      if (!isMountedRef.current) return;
       setDrillError(
         err instanceof Error ? err.message : 'Unable to grade mistakes drill right now.'
       );
     } finally {
-      setDrillSubmitting(false);
+      if (isMountedRef.current) {
+        setDrillSubmitting(false);
+      }
     }
   };
 

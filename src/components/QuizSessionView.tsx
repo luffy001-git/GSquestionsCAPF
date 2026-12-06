@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
@@ -93,6 +93,14 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   } | null>(null);
   const [loadingReviewId, setLoadingReviewId] = useState<string | null>(null);
   const [directReviewAttempt, setDirectReviewAttempt] = useState<StoredQuizAttempt | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Close palette drawer on Escape
   useEffect(() => {
@@ -229,15 +237,19 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setSubmitError(null);
     try {
       const { graded, attempt } = await onSubmitQuiz(subject, day, answers);
+      if (!isMountedRef.current) return;
       setShowConfirmModal(false);
       setActiveReview({ result: graded, attempt });
       setMode('review');
     } catch (err) {
+      if (!isMountedRef.current) return;
       setSubmitError(
         err instanceof Error ? err.message : 'Unable to grade quiz right now. Please try again.'
       );
     } finally {
-      setSubmitting(false);
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -246,14 +258,18 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setSubmitError(null);
     try {
       const result = await onReviewHistoricalAttempt(attempt);
+      if (!isMountedRef.current) return;
       setActiveReview({ result, attempt });
       setMode('review');
     } catch (err) {
+      if (!isMountedRef.current) return;
       setSubmitError(
         err instanceof Error ? err.message : 'Unable to load explanations for this attempt.'
       );
     } finally {
-      setLoadingReviewId(null);
+      if (isMountedRef.current) {
+        setLoadingReviewId(null);
+      }
     }
   };
 
