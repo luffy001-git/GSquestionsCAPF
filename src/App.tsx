@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -13,7 +14,8 @@ import {
   LogIn,
   LogOut,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from './lib/firebase';
+import { auth, browserPopupRedirectResolver, googleAuthProvider } from './lib/firebase';
+import { classifyFirebaseAuthError } from './lib/authErrors';
 import {
   fetchDaySession,
   fetchSessionBlueprints,
@@ -102,6 +104,7 @@ export default function App() {
   // Auth state
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authSigningIn, setAuthSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Server curriculum & session data
@@ -155,8 +158,22 @@ export default function App() {
   // 2. Listen to Firebase Auth state & sync Firestore study records
   useEffect(() => {
     let unsubFirestore: (() => void) | null = null;
+    let isMounted = true;
+
+    // Resolve any pending redirect sign-in result if the browser returned from an OAuth redirect
+    void getRedirectResult(auth, browserPopupRedirectResolver).catch((err) => {
+      if (!isMounted) return;
+      const classified = classifyFirebaseAuthError(err, {
+        hostname: typeof window !== 'undefined' ? window.location.hostname : '',
+      });
+      if (classified.shouldDisplay && classified.message) {
+        console.error('Auth redirect sign-in failed:', classified.code);
+        setAuthError(classified.message);
+      }
+    });
 
     const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
+      if (!isMounted) return;
       setUser(nextUser);
       setAuthReady(true);
 
@@ -166,39 +183,62 @@ export default function App() {
       }
 
       if (nextUser) {
+        setAuthError(null);
         try {
           await ensureFirestoreUserProfile(nextUser);
-
-          // Migrate any guest local attempts/drafts into Firestore on first sign-in
-          const localData = loadLocalStudyData();
-          if (localData.attempts.length > 0 || Object.keys(localData.drafts).length > 0) {
-            for (const att of localData.attempts) {
-              await persistQuizAttemptToFirestore(nextUser.uid, {
-                ...att,
-                userId: nextUser.uid,
-              });
-            }
-            for (const draft of Object.values(localData.drafts)) {
-              await persistSessionDraftToFirestore(nextUser.uid, draft);
-            }
-            clearLocalStudyData();
-            setSyncNotice('Local study history synced to your Google account.');
-          }
-
-          unsubFirestore = subscribeUserFirestoreData(nextUser.uid, {
-            onDrafts: (nextDrafts) => setDrafts(nextDrafts),
-            onAttempts: (nextAttempts) => setAttempts(nextAttempts),
-            onError: (err) => {
-              console.error('Cloud sync listener error:', err.message);
-              setAuthError('Cloud sync paused due to a connection or permission error.');
-            },
-          });
         } catch (err) {
           console.error(
             'Profile sync failed:',
             err instanceof Error ? err.message : 'Unknown error'
           );
         }
+
+        // Migrate any guest local attempts/drafts into Firestore on first sign-in without blocking live sync
+        const localData = loadLocalStudyData();
+        if (localData.attempts.length > 0 || Object.keys(localData.drafts).length > 0) {
+          let allMigrated = true;
+          for (const att of localData.attempts) {
+            try {
+              await persistQuizAttemptToFirestore(nextUser.uid, {
+                ...att,
+                userId: nextUser.uid,
+              });
+            } catch (err) {
+              allMigrated = false;
+              console.error(
+                'Attempt migration skipped:',
+                err instanceof Error ? err.message : 'Unknown error'
+              );
+            }
+          }
+          for (const draft of Object.values(localData.drafts)) {
+            try {
+              await persistSessionDraftToFirestore(nextUser.uid, draft);
+            } catch (err) {
+              allMigrated = false;
+              console.error(
+                'Draft migration skipped:',
+                err instanceof Error ? err.message : 'Unknown error'
+              );
+            }
+          }
+          if (allMigrated) {
+            clearLocalStudyData();
+            if (isMounted) {
+              setSyncNotice('Local study history synced to your Google account.');
+            }
+          }
+        }
+
+        if (!isMounted) return;
+        unsubFirestore = subscribeUserFirestoreData(nextUser.uid, {
+          onDrafts: (nextDrafts) => setDrafts(nextDrafts),
+          onAttempts: (nextAttempts) => setAttempts(nextAttempts),
+          onError: (err) => {
+            console.error('Cloud sync listener error:', err.message);
+            setAuthError('Cloud sync paused due to a connection or permission error.');
+          },
+        });
       } else {
         const local = loadLocalStudyData();
         setDrafts(local.drafts);
@@ -207,6 +247,7 @@ export default function App() {
     });
 
     return () => {
+      isMounted = false;
       unsubAuth();
       if (unsubFirestore) unsubFirestore();
     };
@@ -393,15 +434,24 @@ export default function App() {
   }, [user]);
 
   const handleSignIn = async () => {
+    if (authSigningIn) return;
+    setAuthSigningIn(true);
     setAuthError(null);
     setSyncNotice(null);
+    const startedAt = Date.now();
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      await signInWithPopup(auth, googleAuthProvider, browserPopupRedirectResolver);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Google sign-in could not be completed. You can continue studying locally.');
+      const classified = classifyFirebaseAuthError(err, {
+        elapsedMs: Date.now() - startedAt,
+        hostname: typeof window !== 'undefined' ? window.location.hostname : '',
+      });
+      if (classified.shouldDisplay && classified.message) {
+        console.error('Google sign-in failed:', classified.code);
+        setAuthError(classified.message);
       }
+    } finally {
+      setAuthSigningIn(false);
     }
   };
 
@@ -522,10 +572,11 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignIn}
-                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#23211E] text-white text-xs font-medium hover:bg-[#3A3732] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                disabled={authSigningIn}
+                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#23211E] text-white text-xs font-medium hover:bg-[#3A3732] disabled:opacity-60 disabled:cursor-wait inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Sign in</span>
+                <span>{authSigningIn ? 'Signing in…' : 'Sign in'}</span>
               </button>
             )}
           </div>

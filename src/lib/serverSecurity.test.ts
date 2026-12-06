@@ -18,6 +18,7 @@ import {
   isOriginAllowed,
   parseAllowedOrigins,
 } from './serverSecurity';
+import { classifyFirebaseAuthError } from './authErrors';
 
 test('parseAllowedOrigins and isOriginAllowed restrict cross-origin requests strictly', () => {
   const allowed = parseAllowedOrigins({
@@ -152,10 +153,43 @@ test('createSecurityHeadersMiddleware sets CSP, nosniff, and no-store on quiz ro
 
   assert.equal(nextCalled, true);
   assert.equal(headers['X-Content-Type-Options'], 'nosniff');
+  assert.equal(headers['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
   assert.equal(headers['Cache-Control'], 'no-store');
   assert.match(headers['Content-Security-Policy'], /default-src 'self'/);
   assert.match(headers['Content-Security-Policy'], /object-src 'none'/);
+  assert.match(headers['Content-Security-Policy'], /https:\/\/www\.gstatic\.com/);
+  assert.match(headers['Content-Security-Policy'], /https:\/\/\*\.firebaseapp\.com/);
+  assert.match(headers['Content-Security-Policy'], /https:\/\/accounts\.google\.com/);
   assert.doesNotMatch(headers['Content-Security-Policy'], /unsafe-eval/);
+});
+
+test('classifyFirebaseAuthError distinguishes popup restrictions, unauthorized domains, and manual closes', () => {
+  const blocked = classifyFirebaseAuthError({ code: 'auth/popup-blocked' });
+  assert.equal(blocked.shouldDisplay, true);
+  assert.match(blocked.message ?? '', /pop-up/i);
+
+  const unauth = classifyFirebaseAuthError(
+    { code: 'auth/unauthorized-domain' },
+    { hostname: 'example.github.io' }
+  );
+  assert.equal(unauth.shouldDisplay, true);
+  assert.match(unauth.message ?? '', /example\.github\.io/);
+
+  const instantClose = classifyFirebaseAuthError(
+    { code: 'auth/popup-closed-by-user' },
+    { elapsedMs: 300 }
+  );
+  assert.equal(instantClose.shouldDisplay, true);
+  assert.match(instantClose.message ?? '', /closed immediately/i);
+
+  const manualClose = classifyFirebaseAuthError(
+    { code: 'auth/popup-closed-by-user' },
+    { elapsedMs: 4200 }
+  );
+  assert.equal(manualClose.shouldDisplay, false);
+
+  const cancelled = classifyFirebaseAuthError({ code: 'auth/cancelled-popup-request' });
+  assert.equal(cancelled.shouldDisplay, false);
 });
 
 test('Strict Zod schemas reject unexpected fields, oversized queries, and invalid allowlist values', () => {

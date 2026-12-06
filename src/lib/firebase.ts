@@ -1,5 +1,15 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+  inMemoryPersistence,
+  type Auth,
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 import bundledFirebaseConfig from '../../firebase-applet-config.json';
 
@@ -25,10 +35,30 @@ const firestoreDatabaseId =
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
+function initResilientAuth(): Auth {
+  try {
+    return initializeAuth(app, {
+      persistence: [
+        indexedDBLocalPersistence,
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Already initialized (e.g., module reload) — reuse existing Auth instance
+    return getAuth(app);
+  }
+}
+
 // CRITICAL: pass firestoreDatabaseId so reads/writes target the provisioned database
 export const db = getFirestore(app, firestoreDatabaseId);
-export const auth = getAuth(app);
+export const auth = initResilientAuth();
+export { browserPopupRedirectResolver };
 export const googleAuthProvider = new GoogleAuthProvider();
+googleAuthProvider.addScope('email');
+googleAuthProvider.addScope('profile');
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {

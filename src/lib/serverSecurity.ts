@@ -258,28 +258,33 @@ export function createCorsMiddleware(allowedOrigins: Set<string>) {
 }
 
 export function createSecurityHeadersMiddleware(isProd = false) {
+  const firebaseAuthScriptHosts =
+    'https://apis.google.com https://accounts.google.com https://www.gstatic.com https://*.firebaseapp.com https://*.web.app';
   const scriptSrc = isProd
-    ? "script-src 'self' https://apis.google.com"
-    : "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com";
+    ? `script-src 'self' ${firebaseAuthScriptHosts}`
+    : `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${firebaseAuthScriptHosts}`;
+  const firebaseConnectHosts =
+    'https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://apis.google.com https://accounts.google.com https://www.gstatic.com https://*.firebaseapp.com https://*.web.app https://*.firebaseio.com wss://*.firebaseio.com';
   const connectSrc = isProd
-    ? "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com"
-    : "connect-src 'self' ws://localhost:* ws://127.0.0.1:* https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com";
+    ? `connect-src 'self' ${firebaseConnectHosts}`
+    : `connect-src 'self' ws://localhost:* ws://127.0.0.1:* ${firebaseConnectHosts}`;
 
   const cspDirectives = [
     "default-src 'self'",
     "base-uri 'self'",
     "object-src 'none'",
-    "form-action 'self'",
+    "form-action 'self' https://accounts.google.com",
     scriptSrc,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: https://*.googleusercontent.com",
+    "img-src 'self' data: https://*.googleusercontent.com https://www.gstatic.com https://*.google.com",
     connectSrc,
-    "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com",
+    "frame-src 'self' https://*.firebaseapp.com https://*.web.app https://accounts.google.com https://apis.google.com https://*.google.com",
   ].join('; ');
 
   return (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Content-Security-Policy', cspDirectives);
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
