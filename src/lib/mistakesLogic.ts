@@ -2,14 +2,21 @@ import type {
   MistakeBookmarkItem,
   MistakesDrillResult,
   OptionKey,
-  PaperOneSubjectSlug,
+  PracticeTrackSlug,
   QuestionRecord,
   QuestionReviewItem,
   StoredQuizAttempt,
   StudyExtrasState,
 } from '../types/quiz';
-import { mapDifficultyToTier, normalizeSubjectSlug } from '../data/subjects';
-import { CAPF_CORRECT_MARKS, CAPF_NEGATIVE_PENALTY, CAPF_UNANSWERED_MARKS, round2 } from './scoring';
+import { mapDifficultyToTier, normalizePracticeTrackSlug } from '../data/subjects';
+import {
+  CAPF_CORRECT_MARKS,
+  CAPF_NEGATIVE_PENALTY,
+  CAPF_UNANSWERED_MARKS,
+  CDS_ENGLISH_CORRECT_MARKS,
+  CDS_ENGLISH_NEGATIVE_PENALTY,
+  round2,
+} from './scoring';
 import { formatNcertChapterLabel, resolveNcertRefForQuestion } from './ncertMapping';
 
 const STUDY_EXTRAS_STORAGE_KEY = 'knowmetry_study_extras_v1';
@@ -179,12 +186,12 @@ export interface CompactAttemptInput {
   day: number;
   answers: Record<string, OptionKey | null>;
   submittedAt: string;
-  practiceSubject?: PaperOneSubjectSlug;
+  practiceSubject?: PracticeTrackSlug;
 }
 
 export function aggregateMistakesAndBookmarks(
   allQuestions: QuestionRecord[],
-  attempts: Array<Pick<StoredQuizAttempt, 'day' | 'answers' | 'submittedAt'> & { practiceSubject?: PaperOneSubjectSlug }>,
+  attempts: Array<Pick<StoredQuizAttempt, 'day' | 'answers' | 'submittedAt'> & { practiceSubject?: PracticeTrackSlug }>,
   extras: StudyExtrasState
 ): MistakeBookmarkItem[] {
   const questionMap = new Map<string, QuestionRecord>();
@@ -210,12 +217,12 @@ export function aggregateMistakesAndBookmarks(
   >();
 
   for (const att of sortedAttempts) {
-    let inferredSubject: PaperOneSubjectSlug | null = att.practiceSubject ?? null;
+    let inferredSubject: PracticeTrackSlug | null = att.practiceSubject ?? null;
     for (const [qId, rawPicked] of Object.entries(att.answers ?? {})) {
       const q = questionMap.get(qId);
       if (!q) continue;
       if (!inferredSubject) {
-        inferredSubject = normalizeSubjectSlug(q.subject);
+        inferredSubject = normalizePracticeTrackSlug(q.subject);
       }
       submittedQuestionIds.add(q.id);
       const picked = rawPicked ?? null;
@@ -271,7 +278,7 @@ export function aggregateMistakesAndBookmarks(
       isWrong && (masteredExplicitlyAfterLastWrong || stats?.latestOutcomeCorrect)
     );
     const isActiveMistake = isWrong && !isMastered;
-    const normalizedSubj = normalizeSubjectSlug(q.subject);
+    const normalizedSubj = normalizePracticeTrackSlug(q.subject);
     const solutionUnlocked =
       submittedSubjectDays.has(`${normalizedSubj}::${q.day}`) || submittedQuestionIds.has(q.id);
     const ncertRef = resolveNcertRefForQuestion(q);
@@ -280,7 +287,8 @@ export function aggregateMistakesAndBookmarks(
       questionId: q.id,
       day: q.day,
       order: q.order,
-      subject: normalizeSubjectSlug(q.subject),
+      ...(q.examId ? { examId: q.examId } : {}),
+      subject: normalizedSubj,
       subtopic: q.subtopic,
       topic: q.topic,
       difficulty: q.difficulty,
@@ -288,10 +296,19 @@ export function aggregateMistakesAndBookmarks(
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,
+      ...(q.examCycle !== undefined ? { examCycle: q.examCycle } : {}),
       sourceReference: q.sourceReference,
       referenceText: q.audit.referenceText,
       ncertRef,
       ncertChapter: formatNcertChapterLabel(ncertRef),
+      ...(q.questionFormat ? { questionFormat: q.questionFormat } : {}),
+      ...(q.highlightText ? { highlightText: q.highlightText } : {}),
+      ...(q.passageId ? { passageId: q.passageId } : {}),
+      ...(q.passageTitle ? { passageTitle: q.passageTitle } : {}),
+      ...(q.passageText ? { passageText: q.passageText } : {}),
+      ...(q.parts ? { parts: { ...q.parts } } : {}),
+      ...(q.s1 ? { s1: q.s1 } : {}),
+      ...(q.s6 ? { s6: q.s6 } : {}),
       stem: q.stem,
       options: { ...q.options },
       isWrong,
@@ -324,7 +341,7 @@ export function filterMistakeBookmarkItems(
   items: MistakeBookmarkItem[],
   filters: {
     tab: MistakeFilterTab;
-    subject: PaperOneSubjectSlug | '';
+    subject: PracticeTrackSlug | '';
     ncertChapter: string;
   }
 ): MistakeBookmarkItem[] {
@@ -359,14 +376,18 @@ export function gradeMistakesDrillSession(
     const isUnanswered = selectedOption === null;
     const isCorrect = !isUnanswered && selectedOption === q.correctOption;
 
+    const isCds = q.subject === 'cds-english' || q.examId === 'cds';
+    const posMarks = isCds ? CDS_ENGLISH_CORRECT_MARKS : CAPF_CORRECT_MARKS;
+    const negPenalty = isCds ? CDS_ENGLISH_NEGATIVE_PENALTY : CAPF_NEGATIVE_PENALTY;
+
     let marksAwarded = CAPF_UNANSWERED_MARKS;
     if (isCorrect) {
       correctCount += 1;
-      marksAwarded = CAPF_CORRECT_MARKS;
+      marksAwarded = posMarks;
       newlyMasteredIds.push(q.id);
     } else if (!isUnanswered) {
       incorrectCount += 1;
-      marksAwarded = -CAPF_NEGATIVE_PENALTY;
+      marksAwarded = -negPenalty;
       stillIncorrectIds.push(q.id);
     } else {
       unansweredCount += 1;
@@ -375,7 +396,8 @@ export function gradeMistakesDrillSession(
     return {
       questionId: q.id,
       order: idx + 1,
-      subject: normalizeSubjectSlug(q.subject),
+      ...(q.examId ? { examId: q.examId } : {}),
+      subject: normalizePracticeTrackSlug(q.subject),
       subtopic: q.subtopic,
       topic: q.topic,
       difficulty: q.difficulty,
@@ -383,10 +405,19 @@ export function gradeMistakesDrillSession(
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,
+      ...(q.examCycle !== undefined ? { examCycle: q.examCycle } : {}),
       sourceReference: q.sourceReference,
       verificationStatus: q.verificationStatus,
       referenceText: q.audit.referenceText,
       ncertRef: resolveNcertRefForQuestion(q),
+      ...(q.questionFormat ? { questionFormat: q.questionFormat } : {}),
+      ...(q.highlightText ? { highlightText: q.highlightText } : {}),
+      ...(q.passageId ? { passageId: q.passageId } : {}),
+      ...(q.passageTitle ? { passageTitle: q.passageTitle } : {}),
+      ...(q.passageText ? { passageText: q.passageText } : {}),
+      ...(q.parts ? { parts: { ...q.parts } } : {}),
+      ...(q.s1 ? { s1: q.s1 } : {}),
+      ...(q.s6 ? { s6: q.s6 } : {}),
       stem: q.stem,
       options: { ...q.options },
       selectedOption,

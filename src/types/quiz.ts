@@ -1,9 +1,37 @@
+export type ExamId = 'capf' | 'cds';
+
+export type CapfPaperId = 'paper-1' | 'paper-2';
+
 export type PaperOneSubjectSlug =
   | 'mental-ability'
   | 'general-science'
   | 'polity-economy'
   | 'history'
   | 'geography';
+
+export type PracticeTrackSlug = PaperOneSubjectSlug | 'cds-english';
+
+export type CdsEnglishFormat =
+  | 'spotting-error'
+  | 'sentence-improvement'
+  | 'parts-of-speech'
+  | 'fill-blank'
+  | 'synonym'
+  | 'antonym'
+  | 'idiom'
+  | 'homonym'
+  | 'match-list'
+  | 'pqrs'
+  | 's1-s6'
+  | 'cloze'
+  | 'comprehension';
+
+export interface OrderingParts {
+  P: string;
+  Q: string;
+  R: string;
+  S: string;
+}
 
 export const PAPER_ONE_SUBJECT_SLUGS: readonly PaperOneSubjectSlug[] = [
   'mental-ability',
@@ -82,7 +110,8 @@ export interface QuestionRecord {
   id: string;
   day: number;
   order: number; // 1..20
-  subject: PaperOneSubjectSlug;
+  examId?: ExamId;
+  subject: PracticeTrackSlug;
   subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
@@ -90,8 +119,17 @@ export interface QuestionRecord {
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
+  examCycle?: string | null;
   sourceReference: string;
   verificationStatus: VerificationStatus;
+  questionFormat?: CdsEnglishFormat;
+  highlightText?: string;
+  passageId?: string;
+  passageTitle?: string;
+  passageText?: string;
+  parts?: OrderingParts;
+  s1?: string;
+  s6?: string;
   stem: string;
   options: Record<OptionKey, string>;
   correctOption: OptionKey;
@@ -104,7 +142,8 @@ export interface PublicQuestion {
   id: string;
   day: number;
   order: number;
-  subject: PaperOneSubjectSlug;
+  examId?: ExamId;
+  subject: PracticeTrackSlug;
   subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
@@ -112,19 +151,30 @@ export interface PublicQuestion {
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
+  examCycle?: string | null;
   sourceReference: string;
   verificationStatus: VerificationStatus;
+  questionFormat?: CdsEnglishFormat;
+  highlightText?: string;
+  passageId?: string;
+  passageTitle?: string;
+  passageText?: string;
+  parts?: OrderingParts;
+  s1?: string;
+  s6?: string;
   stem: string;
   options: Record<OptionKey, string>;
 }
 
 export interface DayCurriculumBlueprint {
   day: number;
-  subject: PaperOneSubjectSlug;
+  examId?: ExamId;
+  subject: PracticeTrackSlug;
   title: string;
-  subjectCoverage: 'mixed' | PaperOneSubjectSlug;
-  focusSubjects: PaperOneSubjectSlug[];
+  subjectCoverage: 'mixed' | PracticeTrackSlug;
+  focusSubjects: PracticeTrackSlug[];
   plannedTopics: string[];
+  blockLabel?: string;
   totalSlots: number;
   verifiedCount: number;
   status: 'Ready' | 'Pending Audit';
@@ -133,7 +183,8 @@ export interface DayCurriculumBlueprint {
 export interface QuestionReviewItem {
   questionId: string;
   order: number;
-  subject: PaperOneSubjectSlug;
+  examId?: ExamId;
+  subject: PracticeTrackSlug;
   subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
@@ -141,10 +192,19 @@ export interface QuestionReviewItem {
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
+  examCycle?: string | null;
   sourceReference: string;
   verificationStatus: VerificationStatus;
   referenceText: string;
   ncertRef: NcertRef;
+  questionFormat?: CdsEnglishFormat;
+  highlightText?: string;
+  passageId?: string;
+  passageTitle?: string;
+  passageText?: string;
+  parts?: OrderingParts;
+  s1?: string;
+  s6?: string;
   stem: string;
   options: Record<OptionKey, string>;
   selectedOption: OptionKey | null;
@@ -156,7 +216,7 @@ export interface QuestionReviewItem {
 }
 
 export interface SubjectBreakdownEntry {
-  subject: PaperOneSubjectSlug;
+  subject: PracticeTrackSlug;
   total: number;
   attempted: number;
   correct: number;
@@ -167,7 +227,7 @@ export interface SubjectBreakdownEntry {
 }
 
 export interface TopicBreakdownEntry {
-  subject: PaperOneSubjectSlug;
+  subject: PracticeTrackSlug;
   topic: string;
   attempted: number;
   correct: number;
@@ -191,7 +251,8 @@ export interface NcertChapterWeakness {
 
 export interface GradedQuizResult {
   day: number;
-  practiceSubject?: PaperOneSubjectSlug;
+  examId?: ExamId;
+  practiceSubject?: PracticeTrackSlug;
   sessionLabel?: string;
   totalQuestions: number;
   attemptedCount: number;
@@ -200,6 +261,8 @@ export interface GradedQuizResult {
   unansweredCount: number;
   score: number;
   maxScore: number;
+  projectedPaperScore?: number;
+  projectedMaxScore?: number;
   accuracyPct: number;
   markingScheme: {
     correctMarks: number;
@@ -217,7 +280,8 @@ export interface StoredQuizAttempt {
   id: string;
   userId: string;
   day: number; // 1..50 for Daily Challenge, 0 for legacy Subject Practice
-  practiceSubject?: PaperOneSubjectSlug;
+  examId?: ExamId;
+  practiceSubject?: PracticeTrackSlug;
   sessionLabel?: string;
   attemptNumber: number;
   totalQuestions: number;
@@ -227,6 +291,8 @@ export interface StoredQuizAttempt {
   unansweredCount: number;
   score: number;
   maxScore: number;
+  projectedPaperScore?: number;
+  projectedMaxScore?: number;
   accuracyPct: number;
   answers: Record<string, OptionKey | null>;
   subjectBreakdown: SubjectBreakdownEntry[];
@@ -236,7 +302,7 @@ export interface StoredQuizAttempt {
 
 export interface DailySessionDraft {
   day: number;
-  subject?: PaperOneSubjectSlug;
+  subject?: PracticeTrackSlug;
   answers: Record<string, OptionKey | null>;
   currentIndex: number;
   startedAt: string;
@@ -245,7 +311,7 @@ export interface DailySessionDraft {
 
 export interface DayProgressSummary {
   day: number;
-  subject?: PaperOneSubjectSlug;
+  subject?: PracticeTrackSlug;
   status: 'Not started' | 'In progress' | 'Completed';
   attemptCount: number;
   firstAttempt: StoredQuizAttempt | null;
@@ -272,16 +338,16 @@ export interface UserProgressMetrics {
   historicalTrend: Array<{
     label: string;
     day: number;
-    practiceSubject?: PaperOneSubjectSlug;
+    practiceSubject?: PracticeTrackSlug;
     attemptNumber: number;
     score: number;
     accuracyPct: number;
     submittedAt: string;
   }>;
   daySummaries: Record<number, DayProgressSummary>;
-  subjectDaySummaries: Record<PaperOneSubjectSlug, Record<number, DayProgressSummary>>;
-  subjectCompletedDays: Record<PaperOneSubjectSlug, number>;
-  subjectInProgressDays: Record<PaperOneSubjectSlug, number>;
+  subjectDaySummaries: Record<PracticeTrackSlug, Record<number, DayProgressSummary>>;
+  subjectCompletedDays: Record<PracticeTrackSlug, number>;
+  subjectInProgressDays: Record<PracticeTrackSlug, number>;
 }
 
 export interface BankSummaryResponse {
@@ -321,7 +387,8 @@ export interface MistakeBookmarkItem {
   questionId: string;
   day: number;
   order: number;
-  subject: PaperOneSubjectSlug;
+  examId?: ExamId;
+  subject: PracticeTrackSlug;
   subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
@@ -329,10 +396,19 @@ export interface MistakeBookmarkItem {
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
+  examCycle?: string | null;
   sourceReference: string;
   referenceText: string;
   ncertRef: NcertRef;
   ncertChapter: string;
+  questionFormat?: CdsEnglishFormat;
+  highlightText?: string;
+  passageId?: string;
+  passageTitle?: string;
+  passageText?: string;
+  parts?: OrderingParts;
+  s1?: string;
+  s6?: string;
   stem: string;
   options: Record<OptionKey, string>;
   isWrong: boolean;

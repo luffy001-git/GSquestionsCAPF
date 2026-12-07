@@ -127,6 +127,11 @@ export function isCanonicalOptionOrder(options: Record<OptionKey, string>): bool
     return true;
   }
 
+  // Official UPSC CDS Spotting Errors format: (a) / (b) / (c) sentence parts + (d) No error
+  if (/^no\s+error\.?$/i.test(d)) {
+    return true;
+  }
+
   // Safety guard for positional phrases if ever introduced in future questions
   const vals = [a, b, c, d];
   for (const val of vals) {
@@ -140,6 +145,14 @@ export function isCanonicalOptionOrder(options: Record<OptionKey, string>): bool
   }
 
   return false;
+}
+
+/**
+ * Detects UPSC CDS Sentence Improvement questions where option D ("No improvement")
+ * must remain anchored in slot D, while options A, B, and C are freely interchangeable.
+ */
+export function isAnchoredOptionDOnly(options: Record<OptionKey, string>): boolean {
+  return /^no\s+improvement\.?$/i.test(options.D.trim());
 }
 
 /**
@@ -160,6 +173,44 @@ export function shuffleQuestionOptionsToTarget(
   const nextOptions = {} as Record<OptionKey, string>;
   let dIdx = 0;
   for (const key of OPTION_KEYS) {
+    if (key === targetKey) {
+      nextOptions[key] = correctText;
+    } else {
+      nextOptions[key] = shuffledDistractors[dIdx];
+      dIdx += 1;
+    }
+  }
+
+  return {
+    ...question,
+    options: nextOptions,
+    correctOption: targetKey,
+  };
+}
+
+/**
+ * Permutes options A, B, C while keeping option D anchored in slot D.
+ */
+function shuffleABCWithAnchoredD(
+  question: QuestionRecord,
+  targetKey: 'A' | 'B' | 'C',
+  rng: () => number
+): QuestionRecord {
+  const abcKeys: readonly ('A' | 'B' | 'C')[] = ['A', 'B', 'C'];
+  const correctText = question.options[question.correctOption];
+  const distractorTexts = abcKeys
+    .filter((k) => k !== question.correctOption)
+    .map((k) => question.options[k]);
+  const shuffledDistractors = fisherYatesShuffle(distractorTexts, rng);
+
+  const nextOptions: Record<OptionKey, string> = {
+    A: question.options.A,
+    B: question.options.B,
+    C: question.options.C,
+    D: question.options.D,
+  };
+  let dIdx = 0;
+  for (const key of abcKeys) {
     if (key === targetKey) {
       nextOptions[key] = correctText;
     } else {
@@ -238,6 +289,7 @@ export function shuffleDayQuestionsBalanced(
   const rng = createSplitMix32(`knowmetry::day-shuffle::${seedKey}`);
 
   const fixedSlots = new Map<number, OptionKey>();
+  const abcOnlyIndices: number[] = [];
   const freeIndices: number[] = [];
   const totals: Record<OptionKey, number> = { A: 0, B: 0, C: 0, D: 0 };
 
@@ -245,16 +297,33 @@ export function shuffleDayQuestionsBalanced(
     if (isCanonicalOptionOrder(q.options)) {
       fixedSlots.set(idx, q.correctOption);
       totals[q.correctOption] += 1;
+    } else if (isAnchoredOptionDOnly(q.options)) {
+      if (q.correctOption === 'D') {
+        fixedSlots.set(idx, 'D');
+        totals.D += 1;
+      } else {
+        abcOnlyIndices.push(idx);
+      }
     } else {
       freeIndices.push(idx);
     }
   });
 
-  if (freeIndices.length === 0) {
+  if (freeIndices.length === 0 && abcOnlyIndices.length === 0) {
     return [...dayQuestions];
   }
 
-  // Build balanced target letters for all shufflable slots (converging to exact 5/5/5/5 for 20 Qs)
+  const abcKeys: readonly ('A' | 'B' | 'C')[] = ['A', 'B', 'C'];
+  const abcTargets: ('A' | 'B' | 'C')[] = [];
+  for (let i = 0; i < abcOnlyIndices.length; i += 1) {
+    const minCount = Math.min(totals.A, totals.B, totals.C);
+    const tied = abcKeys.filter((k) => totals[k] === minCount);
+    const chosen = tied[Math.floor(rng() * tied.length)];
+    abcTargets.push(chosen);
+    totals[chosen] += 1;
+  }
+
+  // Build balanced target letters for all 4-way shufflable slots
   const freeTargets: OptionKey[] = [];
   for (let i = 0; i < freeIndices.length; i += 1) {
     const minCount = Math.min(totals.A, totals.B, totals.C, totals.D);
@@ -264,19 +333,29 @@ export function shuffleDayQuestionsBalanced(
     totals[chosen] += 1;
   }
 
-  // Search for the highest-entropy, zero-streak, zero-cycle arrangement of freeTargets
-  let bestTargets = fisherYatesShuffle(freeTargets, rng);
+  const abcIndexSet = new Set(abcOnlyIndices);
+
+  // Search for the highest-entropy, zero-streak, zero-cycle arrangement
+  let bestAbcTargets = fisherYatesShuffle(abcTargets, rng);
+  let bestFreeTargets = fisherYatesShuffle(freeTargets, rng);
   let bestScore = Number.POSITIVE_INFINITY;
 
-  const evalCandidate = (candidate: OptionKey[]): number => {
+  const evalCandidate = (
+    candAbc: ('A' | 'B' | 'C')[],
+    candFree: OptionKey[]
+  ): number => {
     const fullSeq: OptionKey[] = new Array(dayQuestions.length);
+    let aIdx = 0;
     let fIdx = 0;
     for (let i = 0; i < dayQuestions.length; i += 1) {
       const fixed = fixedSlots.get(i);
       if (fixed) {
         fullSeq[i] = fixed;
+      } else if (abcIndexSet.has(i)) {
+        fullSeq[i] = candAbc[aIdx];
+        aIdx += 1;
       } else {
-        fullSeq[i] = candidate[fIdx];
+        fullSeq[i] = candFree[fIdx];
         fIdx += 1;
       }
     }
@@ -284,24 +363,46 @@ export function shuffleDayQuestionsBalanced(
   };
 
   for (let attempt = 0; attempt < 300; attempt += 1) {
-    const candidate = fisherYatesShuffle(freeTargets, rng);
-    const score = evalCandidate(candidate);
+    const candAbc = fisherYatesShuffle(abcTargets, rng);
+    const candFree = fisherYatesShuffle(freeTargets, rng);
+    const score = evalCandidate(candAbc, candFree);
     if (score < bestScore) {
       bestScore = score;
-      bestTargets = candidate;
+      bestAbcTargets = candAbc;
+      bestFreeTargets = candFree;
       if (bestScore === 0) break;
     }
   }
 
   // Apply the chosen target slot + distractor shuffle to each shufflable question
   const output: QuestionRecord[] = new Array(dayQuestions.length);
+  let aIdx = 0;
   let fIdx = 0;
   for (let i = 0; i < dayQuestions.length; i += 1) {
     const q = dayQuestions[i];
     if (fixedSlots.has(i)) {
-      output[i] = q;
+      if (isAnchoredOptionDOnly(q.options) && q.correctOption === 'D') {
+        const qRng = createSplitMix32(`knowmetry::q-abc::${q.id}::${seedKey}`);
+        const shuffledABC = fisherYatesShuffle([q.options.A, q.options.B, q.options.C], qRng);
+        output[i] = {
+          ...q,
+          options: {
+            A: shuffledABC[0],
+            B: shuffledABC[1],
+            C: shuffledABC[2],
+            D: q.options.D,
+          },
+        };
+      } else {
+        output[i] = q;
+      }
+    } else if (abcIndexSet.has(i)) {
+      const targetKey = bestAbcTargets[aIdx];
+      aIdx += 1;
+      const qRng = createSplitMix32(`knowmetry::q-opt::${q.id}::${seedKey}`);
+      output[i] = shuffleABCWithAnchoredD(q, targetKey, qRng);
     } else {
-      const targetKey = bestTargets[fIdx];
+      const targetKey = bestFreeTargets[fIdx];
       fIdx += 1;
       const qRng = createSplitMix32(`knowmetry::q-opt::${q.id}::${seedKey}`);
       output[i] = shuffleQuestionOptionsToTarget(q, targetKey, qRng);

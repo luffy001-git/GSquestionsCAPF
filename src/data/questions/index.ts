@@ -153,9 +153,11 @@ for (const q of ALL_VERIFIED_QUESTIONS) {
   sdArr.push(q);
   QUESTIONS_BY_SUBJECT_DAY.set(key, sdArr);
 
-  const subjArr = QUESTIONS_BY_SUBJECT.get(q.subject) ?? [];
-  subjArr.push(q);
-  QUESTIONS_BY_SUBJECT.set(q.subject, subjArr);
+  if (q.subject !== 'cds-english') {
+    const subjArr = QUESTIONS_BY_SUBJECT.get(q.subject) ?? [];
+    subjArr.push(q);
+    QUESTIONS_BY_SUBJECT.set(q.subject, subjArr);
+  }
 }
 
 for (const [key, list] of QUESTIONS_BY_SUBJECT_DAY.entries()) {
@@ -262,7 +264,9 @@ export function getBankSummary(): BankSummaryResponse {
   };
 
   for (const q of ALL_VERIFIED_QUESTIONS) {
-    bySubject[q.subject] += 1;
+    if (q.subject !== 'cds-english') {
+      bySubject[q.subject] += 1;
+    }
     byDifficulty[q.difficulty] += 1;
   }
 

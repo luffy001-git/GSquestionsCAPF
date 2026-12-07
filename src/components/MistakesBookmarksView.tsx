@@ -24,24 +24,32 @@ import { groupMistakeItemsByNcertChapter } from '../lib/ncertMapping';
 import { shuffleRuntimeRandom } from '../lib/optionShuffler';
 import { NcertRefBadge } from './NcertRefBadge';
 import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
+import {
+  PassagePane,
+  QuestionStemRenderer,
+  formatCdsFormatLabel,
+} from './QuestionStemRenderer';
 import type {
+  ExamId,
   MistakeBookmarkItem,
   MistakesDrillResult,
   OptionKey,
   PaperOneSubjectSlug,
+  PracticeTrackSlug,
   StoredQuizAttempt,
   StudyExtrasState,
 } from '../types/quiz';
 
 interface MistakesBookmarksViewProps {
-  activeSubject: PaperOneSubjectSlug;
+  activeExam: ExamId;
+  activeSubject: PracticeTrackSlug;
   attempts: StoredQuizAttempt[];
   extras: StudyExtrasState;
   getAuthToken?: () => Promise<string | undefined>;
   onToggleBookmark: (questionId: string) => void;
   onToggleMastered: (questionId: string) => void;
   onApplyDrillMastery: (newlyMasteredIds: string[], stillIncorrectIds: string[]) => void;
-  onOpenDay: (subject: PaperOneSubjectSlug, day: number) => void;
+  onOpenDay: (subject: PracticeTrackSlug, day: number) => void;
   onDrillModeChange?: (active: boolean) => void;
   initialNcertChapter?: string;
   onConsumeInitialNcertChapter?: () => void;
@@ -50,6 +58,7 @@ interface MistakesBookmarksViewProps {
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
 
 export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
+  activeExam,
   activeSubject,
   attempts,
   extras,
@@ -62,6 +71,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
   initialNcertChapter,
   onConsumeInitialNcertChapter,
 }) => {
+  const isCds = activeExam === 'cds';
   const [items, setItems] = useState<MistakeBookmarkItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +80,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
   const [tab, setTab] = useState<MistakeFilterTab>('all');
   const [subject, setSubject] = useState<PaperOneSubjectSlug | ''>('');
   const [ncertChapter, setNcertChapter] = useState('');
+  const [cdsTopicFilter, setCdsTopicFilter] = useState('');
   const [groupByChapter, setGroupByChapter] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
@@ -126,52 +137,87 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
     return () => controller.abort();
   }, [attempts, extras]);
 
-  const activeMistakes = useMemo(() => items.filter((item) => item.isActiveMistake), [items]);
-  const bookmarkedItems = useMemo(() => items.filter((item) => item.isBookmarked), [items]);
-  const masteredItems = useMemo(() => items.filter((item) => item.isMastered), [items]);
+  const examItems = useMemo(
+    () =>
+      items.filter((item) =>
+        isCds ? item.subject === 'cds-english' : item.subject !== 'cds-english'
+      ),
+    [items, isCds]
+  );
+
+  const activeMistakes = useMemo(
+    () => examItems.filter((item) => item.isActiveMistake),
+    [examItems]
+  );
+  const bookmarkedItems = useMemo(
+    () => examItems.filter((item) => item.isBookmarked),
+    [examItems]
+  );
+  const masteredItems = useMemo(() => examItems.filter((item) => item.isMastered), [examItems]);
 
   const ncertChapterOptions = useMemo(() => {
+    if (isCds) return [];
     const set = new Set<string>();
-    for (const item of items) {
+    for (const item of examItems) {
       if (!subject || item.subject === subject) {
         set.add(item.ncertChapter);
       }
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [items, subject]);
+  }, [examItems, subject, isCds]);
+
+  const cdsTopicOptions = useMemo(() => {
+    if (!isCds) return [];
+    const set = new Set<string>();
+    for (const item of examItems) {
+      const label = formatCdsFormatLabel(item.questionFormat) ?? item.subtopic ?? item.topic;
+      if (label) set.add(label);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [examItems, isCds]);
 
   // Apply incoming chapter deep-link from Progress -> NCERT Quick-Revision Focus
   useEffect(() => {
-    if (!initialNcertChapter) return;
+    if (!initialNcertChapter || isCds) return;
     setTab('all');
     setSubject('');
     setNcertChapter(initialNcertChapter);
     setGroupByChapter(true);
     setViewMode('list');
     onConsumeInitialNcertChapter?.();
-  }, [initialNcertChapter, onConsumeInitialNcertChapter]);
+  }, [initialNcertChapter, isCds, onConsumeInitialNcertChapter]);
 
   // Reset chapter filter if current selection is no longer present under chosen subject
   useEffect(() => {
-    if (loading || items.length === 0) return;
+    if (loading || examItems.length === 0) return;
     if (ncertChapter && !ncertChapterOptions.includes(ncertChapter)) {
       setNcertChapter('');
     }
-  }, [loading, items.length, ncertChapter, ncertChapterOptions]);
+  }, [loading, examItems.length, ncertChapter, ncertChapterOptions]);
 
-  const filteredItems = useMemo(
-    () => filterMistakeBookmarkItems(items, { tab, subject, ncertChapter }),
-    [items, tab, subject, ncertChapter]
-  );
+  const filteredItems = useMemo(() => {
+    const base = filterMistakeBookmarkItems(examItems, {
+      tab,
+      subject: isCds ? '' : subject,
+      ncertChapter: isCds ? '' : ncertChapter,
+    });
+    if (!isCds || !cdsTopicFilter) return base;
+    return base.filter((item) => {
+      const label = formatCdsFormatLabel(item.questionFormat) ?? item.subtopic ?? item.topic;
+      return label === cdsTopicFilter;
+    });
+  }, [examItems, tab, subject, ncertChapter, isCds, cdsTopicFilter]);
 
   const filteredActiveMistakes = useMemo(
     () => filteredItems.filter((item) => item.isActiveMistake),
     [filteredItems]
   );
 
+  const effectiveGroupByChapter = !isCds && groupByChapter;
+
   const chapterGroups = useMemo(
-    () => groupMistakeItemsByNcertChapter(filteredItems),
-    [filteredItems]
+    () => (effectiveGroupByChapter ? groupMistakeItemsByNcertChapter(filteredItems) : []),
+    [effectiveGroupByChapter, filteredItems]
   );
 
   const toggleExpanded = (questionId: string) => {
@@ -329,7 +375,13 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                     difficultyTier={currentQ.difficultyTier}
                   />
                   <span>
-                    {currentQ.topic} <span aria-hidden="true">·</span> {currentQ.ncertChapter}
+                    {formatCdsFormatLabel(currentQ.questionFormat) ?? currentQ.topic}
+                    {!isCds && (
+                      <>
+                        {' '}
+                        <span aria-hidden="true">·</span> {currentQ.ncertChapter}
+                      </>
+                    )}
                   </span>
                 </div>
 
@@ -352,12 +404,25 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 </button>
               </div>
 
-              <h2 className="font-sans text-base sm:text-lg font-medium text-[#23211E] leading-relaxed">
-                <span className="font-mono text-[#5E5952] mr-2 tabular-nums">
-                  {drillIndex + 1}.
-                </span>
-                {currentQ.stem}
-              </h2>
+              {currentQ.passageText && (
+                <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 max-h-60 overflow-y-auto">
+                  <PassagePane
+                    passageTitle={currentQ.passageTitle}
+                    passageText={currentQ.passageText}
+                    activeBlank={currentQ.highlightText}
+                    compact
+                  />
+                </div>
+              )}
+
+              <QuestionStemRenderer
+                stem={currentQ.stem}
+                orderNumber={drillIndex + 1}
+                questionFormat={currentQ.questionFormat}
+                parts={currentQ.parts}
+                s1={currentQ.s1}
+                s6={currentQ.s6}
+              />
 
               <div
                 className="space-y-3"
@@ -775,7 +840,14 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   </div>
                 </div>
 
-                <p className="text-base text-[#23211E] font-medium leading-relaxed">{rev.stem}</p>
+                <QuestionStemRenderer
+                  stem={rev.stem}
+                  questionFormat={rev.questionFormat}
+                  parts={rev.parts}
+                  s1={rev.s1}
+                  s6={rev.s6}
+                  compact
+                />
 
                 <div className="grid grid-cols-1 gap-2.5">
                   {OPTION_KEYS.map((key) => {
@@ -816,7 +888,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
-                    <NcertRefBadge ncertRef={rev.ncertRef} />
+                    {!isCds && rev.ncertRef && <NcertRefBadge ncertRef={rev.ncertRef} />}
                   </div>
                   <p className="text-sm text-[#3F3B36] leading-relaxed">{rev.explanation}</p>
                   <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
@@ -835,7 +907,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
   // =========================================================================
   // VIEW 3: UNIFIED MISTAKES & BOOKMARKS QUEUE
   // =========================================================================
-  const hasFilters = Boolean(tab !== 'all' || subject || ncertChapter);
+  const hasFilters = Boolean(tab !== 'all' || subject || ncertChapter || cdsTopicFilter);
 
   return (
     <div className="space-y-8 pb-16 pt-2">
@@ -843,15 +915,17 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
       <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-7 border-b border-[#E6E2DA]">
         <div className="space-y-2 max-w-2xl">
           <p className="text-xs text-[#5E5952]">
-            Focused Revision Queue · Auto-Aggregated Across All Attempted Days
+            {isCds
+              ? 'UPSC CDS · English · Focused Revision Queue'
+              : 'UPSC CAPF (AC) Paper I · Focused Revision Queue'}
           </p>
           <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#23211E] tracking-tight">
-            Mistakes &amp; Bookmarks
+            {isCds ? 'CDS English Mistakes & Bookmarks' : 'Mistakes & Bookmarks'}
           </h1>
           <p className="text-sm text-[#5E5952] leading-relaxed">
-            Every incorrect answer from your completed sessions and every question you bookmark in
-            practice or review gathers here. Re-attempt mistakes in a focused drill to clear them
-            into Mastered while keeping solutions accessible for revision.
+            Every incorrect answer from your completed {isCds ? 'CDS English' : 'CAPF Paper-I'}{' '}
+            sessions and every question you bookmark gathers here. Re-attempt mistakes in a focused
+            drill to clear them into Mastered while keeping solutions accessible for revision.
           </p>
         </div>
 
@@ -937,7 +1011,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           >
             {(
               [
-                { id: 'all', label: `All (${items.length})` },
+                { id: 'all', label: `All (${examItems.length})` },
                 { id: 'wrong', label: `Wrong Only (${activeMistakes.length})` },
                 { id: 'bookmarked', label: `Bookmarked (${bookmarkedItems.length})` },
                 { id: 'mastered', label: `Mastered (${masteredItems.length})` },
@@ -960,61 +1034,83 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
             ))}
           </div>
 
-          {/* Subject & NCERT Chapter Selects */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:w-[430px] shrink-0">
-            <div>
-              <label htmlFor="mistakes-subject" className="sr-only">
-                Filter by Subject
+          {/* Exam-Appropriate Selects */}
+          {isCds ? (
+            <div className="lg:w-[260px] shrink-0">
+              <label htmlFor="mistakes-cds-topic" className="sr-only">
+                Filter by CDS English Format
               </label>
               <select
-                id="mistakes-subject"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value as PaperOneSubjectSlug | '')}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs sm:text-sm text-[#23211E] focus:outline-none focus:border-[#254D34]"
+                id="mistakes-cds-topic"
+                value={cdsTopicFilter}
+                onChange={(e) => setCdsTopicFilter(e.target.value)}
+                disabled={cdsTopicOptions.length === 0}
+                className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs sm:text-sm text-[#23211E] focus:outline-none focus:border-[#264962] disabled:opacity-50"
               >
-                <option value="">All 5 Paper-I Subjects</option>
-                {PAPER_ONE_SUBJECTS.map((subj) => (
-                  <option key={subj.slug} value={subj.slug}>
-                    {subj.name}
+                <option value="">All CDS English Formats</option>
+                {cdsTopicOptions.map((topic) => (
+                  <option key={topic} value={topic}>
+                    {topic}
                   </option>
                 ))}
               </select>
             </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:w-[430px] shrink-0">
+              <div>
+                <label htmlFor="mistakes-subject" className="sr-only">
+                  Filter by Subject
+                </label>
+                <select
+                  id="mistakes-subject"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value as PaperOneSubjectSlug | '')}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs sm:text-sm text-[#23211E] focus:outline-none focus:border-[#254D34]"
+                >
+                  <option value="">All 5 Paper-I Subjects</option>
+                  {PAPER_ONE_SUBJECTS.map((subj) => (
+                    <option key={subj.slug} value={subj.slug}>
+                      {subj.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label htmlFor="mistakes-ncert" className="sr-only">
-                Filter by NCERT Chapter
-              </label>
-              <select
-                id="mistakes-ncert"
-                value={ncertChapter}
-                onChange={(e) => setNcertChapter(e.target.value)}
-                disabled={ncertChapterOptions.length === 0}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs sm:text-sm text-[#23211E] focus:outline-none focus:border-[#254D34] disabled:opacity-50"
-              >
-                <option value="">All NCERT Chapters</option>
-                {ncertChapterOptions.map((ch) => (
-                  <option key={ch} value={ch}>
-                    {ch}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <label htmlFor="mistakes-ncert" className="sr-only">
+                  Filter by NCERT Chapter
+                </label>
+                <select
+                  id="mistakes-ncert"
+                  value={ncertChapter}
+                  onChange={(e) => setNcertChapter(e.target.value)}
+                  disabled={ncertChapterOptions.length === 0}
+                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs sm:text-sm text-[#23211E] focus:outline-none focus:border-[#254D34] disabled:opacity-50"
+                >
+                  <option value="">All NCERT Chapters</option>
+                  {ncertChapterOptions.map((ch) => (
+                    <option key={ch} value={ch}>
+                      {ch}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* Sub-bar with count, NCERT chapter grouping toggle, filtered drill shortcut, and reset */}
+        {/* Sub-bar with count, NCERT chapter grouping toggle (CAPF only), filtered drill shortcut, and reset */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952]">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="font-mono tabular-nums">
-              Showing {filteredItems.length} of {items.length}{' '}
-              {items.length === 1 ? 'question' : 'questions'}
-              {groupByChapter && chapterGroups.length > 0
+              Showing {filteredItems.length} of {examItems.length}{' '}
+              {examItems.length === 1 ? 'question' : 'questions'}
+              {effectiveGroupByChapter && chapterGroups.length > 0
                 ? ` · ${chapterGroups.length} NCERT ${chapterGroups.length === 1 ? 'chapter' : 'chapters'}`
                 : ''}
             </span>
 
-            {(subject || ncertChapter) && filteredActiveMistakes.length > 0 && (
+            {(subject || ncertChapter || cdsTopicFilter) && filteredActiveMistakes.length > 0 && (
               <button
                 type="button"
                 onClick={() => startMistakesDrill(filteredActiveMistakes)}
@@ -1031,6 +1127,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   setTab('all');
                   setSubject('');
                   setNcertChapter('');
+                  setCdsTopicFilter('');
                 }}
                 className="text-[#23211E] font-medium hover:underline cursor-pointer"
               >
@@ -1039,36 +1136,38 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
             )}
           </div>
 
-          <div
-            className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] self-start sm:self-auto"
-            role="group"
-            aria-label="Question list layout"
-          >
-            <button
-              type="button"
-              aria-pressed={groupByChapter}
-              onClick={() => setGroupByChapter(true)}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                groupByChapter
-                  ? 'bg-white text-[#23211E] shadow-xs'
-                  : 'text-[#5E5952] hover:text-[#23211E]'
-              }`}
+          {!isCds && (
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] self-start sm:self-auto"
+              role="group"
+              aria-label="Question list layout"
             >
-              By NCERT Chapter
-            </button>
-            <button
-              type="button"
-              aria-pressed={!groupByChapter}
-              onClick={() => setGroupByChapter(false)}
-              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                !groupByChapter
-                  ? 'bg-white text-[#23211E] shadow-xs'
-                  : 'text-[#5E5952] hover:text-[#23211E]'
-              }`}
-            >
-              Flat List
-            </button>
-          </div>
+              <button
+                type="button"
+                aria-pressed={groupByChapter}
+                onClick={() => setGroupByChapter(true)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  groupByChapter
+                    ? 'bg-white text-[#23211E] shadow-xs'
+                    : 'text-[#5E5952] hover:text-[#23211E]'
+                }`}
+              >
+                By NCERT Chapter
+              </button>
+              <button
+                type="button"
+                aria-pressed={!groupByChapter}
+                onClick={() => setGroupByChapter(false)}
+                className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  !groupByChapter
+                    ? 'bg-white text-[#23211E] shadow-xs'
+                    : 'text-[#5E5952] hover:text-[#23211E]'
+                }`}
+              >
+                Flat List
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1081,19 +1180,20 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
         <div className="rounded-2xl bg-[#F9EFE8] border border-[#E7CFC0] p-6 text-sm text-[#864427]">
           {error}
         </div>
-      ) : items.length === 0 ? (
+      ) : examItems.length === 0 ? (
         <div className="rounded-2xl bg-white border border-[#E6E2DA] p-10 text-center space-y-3">
           <h2 className="font-display text-xl font-semibold text-[#23211E]">
             Your Revision Queue Is Clear
           </h2>
           <p className="text-sm text-[#5E5952] max-w-md mx-auto leading-relaxed">
-            Any question you miss in a submitted daily test or bookmark during practice and review
-            will appear here automatically for targeted re-attempts.
+            Any question you miss in a submitted {isCds ? 'CDS English' : 'CAPF Paper-I'} daily test
+            or bookmark during practice and review will appear here automatically for targeted
+            re-attempts.
           </p>
           <div className="pt-2">
             <button
               type="button"
-              onClick={() => onOpenDay(activeSubject, 1)}
+              onClick={() => onOpenDay(isCds ? 'cds-english' : activeSubject, 1)}
               className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer"
             >
               <span>Practice Day 01</span>
@@ -1112,10 +1212,11 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
               setTab('all');
               setSubject('');
               setNcertChapter('');
+              setCdsTopicFilter('');
             }}
             className="min-h-[40px] px-4 py-2 rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer"
           >
-            Show All Saved Questions ({items.length})
+            Show All Saved Questions ({examItems.length})
           </button>
         </div>
       ) : (() => {
@@ -1139,8 +1240,8 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                     difficultyTier={item.difficultyTier}
                   />
                   <span>
-                    {item.topic}
-                    {!groupByChapter && (
+                    {formatCdsFormatLabel(item.questionFormat) ?? item.topic}
+                    {!isCds && !effectiveGroupByChapter && (
                       <>
                         {' '}
                         <span aria-hidden="true">·</span>{' '}
@@ -1175,8 +1276,15 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 </div>
               </div>
 
-              {/* Stem */}
-              <p className="text-base text-[#23211E] font-medium leading-relaxed">{item.stem}</p>
+              {/* Specialized Stem */}
+              <QuestionStemRenderer
+                stem={item.stem}
+                questionFormat={item.questionFormat}
+                parts={item.parts}
+                s1={item.s1}
+                s6={item.s6}
+                compact
+              />
 
               {/* Action Row */}
               <div className="pt-3 border-t border-[#F3F1EC] flex flex-wrap items-center justify-between gap-2.5">
@@ -1284,7 +1392,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                     <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs font-semibold text-[#23211E]">Explanation</p>
-                        <NcertRefBadge ncertRef={item.ncertRef} />
+                        {!isCds && item.ncertRef && <NcertRefBadge ncertRef={item.ncertRef} />}
                       </div>
                       <p className="text-sm text-[#3F3B36] leading-relaxed">{item.explanation}</p>
                       <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
@@ -1297,7 +1405,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                       <div className="flex items-start gap-2">
                         <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                         <span>
-                          Answer key and NCERT explanation stay locked until you submit Day{' '}
+                          Answer key and explanation stay locked until you submit Day{' '}
                           {String(item.day).padStart(2, '0')} so your practice stays spoiler-free.
                         </span>
                       </div>
@@ -1316,7 +1424,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           );
         };
 
-        if (!groupByChapter) {
+        if (!effectiveGroupByChapter) {
           return <div className="space-y-4">{filteredItems.map(renderQuestionCard)}</div>;
         }
 

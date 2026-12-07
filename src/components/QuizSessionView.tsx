@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpen,
   Bookmark,
   BookmarkCheck,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Grid,
   History,
   Play,
@@ -18,16 +21,22 @@ import type {
   DayCurriculumBlueprint,
   GradedQuizResult,
   OptionKey,
-  PaperOneSubjectSlug,
+  PracticeTrackSlug,
   PublicQuestion,
   StoredQuizAttempt,
 } from '../types/quiz';
 import { getSubjectMeta } from '../data/subjects';
 import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
+import {
+  PassagePane,
+  QuestionStemRenderer,
+  formatCdsFormatLabel,
+  formatQuestionMetadataLine,
+} from './QuestionStemRenderer';
 import { QuizReviewView } from './QuizReviewView';
 
 interface QuizSessionViewProps {
-  subject: PaperOneSubjectSlug;
+  subject: PracticeTrackSlug;
   day: number;
   blueprint: DayCurriculumBlueprint | null;
   questions: PublicQuestion[];
@@ -38,13 +47,13 @@ interface QuizSessionViewProps {
   initialReviewAttempt?: StoredQuizAttempt | null;
   onConsumeInitialReviewAttempt?: () => void;
   onSaveDraft: (
-    subject: PaperOneSubjectSlug,
+    subject: PracticeTrackSlug,
     day: number,
     answers: Record<string, OptionKey | null>,
     currentIndex: number
   ) => void;
   onSubmitQuiz: (
-    subject: PaperOneSubjectSlug,
+    subject: PracticeTrackSlug,
     day: number,
     answers: Record<string, OptionKey | null>
   ) => Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }>;
@@ -76,6 +85,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   bookmarkedIds = [],
   onToggleBookmark,
 }) => {
+  const isCdsEnglish = subject === 'cds-english';
   const subjectMeta = getSubjectMeta(subject);
   const sessionTitle =
     blueprint?.title ?? `${subjectMeta.shortName} · Day ${String(day).padStart(2, '0')} Session`;
@@ -85,6 +95,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [showPaletteDrawer, setShowPaletteDrawer] = useState(false);
+  const [mobilePassageOpen, setMobilePassageOpen] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [activeReview, setActiveReview] = useState<{
@@ -209,6 +220,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
   const unansweredCount = Math.max(0, questions.length - attemptedCount);
   const currentQuestion = questions[currentIndex] ?? null;
+  const hasPassage = Boolean(currentQuestion?.passageText);
+  const currentFormatLabel = formatCdsFormatLabel(currentQuestion?.questionFormat);
 
   const handleSelectOption = (questionId: string, option: OptionKey) => {
     const next = { ...answers, [questionId]: option };
@@ -297,7 +310,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       <div className="py-16 text-center space-y-3">
         <p className="font-display text-xl text-[#23211E]">Loading {reviewHeading} Review…</p>
         <p className="text-sm text-[#5E5952]">
-          Preparing your question-by-question explanations and NCERT references.
+          {isCdsEnglish
+            ? 'Preparing your question-by-question CDS English solutions and projected 100-mark score.'
+            : 'Preparing your question-by-question explanations and NCERT references.'}
         </p>
       </div>
     );
@@ -341,7 +356,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           Loading {subjectMeta.shortName} · Day {String(day).padStart(2, '0')}…
         </p>
         <p className="text-sm text-[#5E5952]">
-          Preparing 20 difficulty-graded UPSC CAPF Paper-I questions.
+          {isCdsEnglish
+            ? 'Preparing 20 official-pattern UPSC CDS English questions.'
+            : 'Preparing 20 difficulty-graded UPSC CAPF Paper-I questions.'}
         </p>
       </div>
     );
@@ -370,6 +387,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   // Completed Day Overview Mode (revisit historical attempts without overwriting!)
   if (mode === 'overview' && dayAttempts.length > 0) {
     const bestScore = Math.max(...dayAttempts.map((a) => a.score));
+    const maxScoreDisplay = isCdsEnglish ? '16.67' : '40';
+    const projectedBest = isCdsEnglish ? Math.round(bestScore * 6 * 100) / 100 : null;
     return (
       <div className="max-w-3xl mx-auto space-y-6 pb-16 pt-2">
         <button
@@ -388,7 +407,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               <span>
                 {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Completed ·{' '}
                 {dayAttempts.length} {dayAttempts.length === 1 ? 'Attempt' : 'Attempts'} Recorded ·
-                Best Score {bestScore.toFixed(2)}/40
+                Best {bestScore.toFixed(2)}/{maxScoreDisplay}
+                {projectedBest !== null ? ` (Proj. ${projectedBest.toFixed(1)}/100)` : ''}
               </span>
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
@@ -436,31 +456,37 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             </h2>
 
             <div className="divide-y divide-[#E6E2DA] border border-[#E6E2DA] rounded-xl overflow-hidden">
-              {[...dayAttempts].reverse().map((att) => (
-                <div
-                  key={att.id}
-                  className="p-4 bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                >
-                  <div className="space-y-0.5">
-                    <p className="text-sm font-semibold text-[#23211E] font-mono tabular-nums">
-                      Attempt #{att.attemptNumber} · Score {att.score.toFixed(2)} / {att.maxScore}
-                    </p>
-                    <p className="text-xs text-[#5E5952] font-mono tabular-nums">
-                      {att.correctCount} correct · {att.incorrectCount} incorrect ·{' '}
-                      {att.unansweredCount} skipped · {att.accuracyPct}% accuracy ·{' '}
-                      {new Date(att.submittedAt).toLocaleString()}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenHistoricalAttempt(att)}
-                    disabled={loadingReviewId === att.id}
-                    className="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap self-start sm:self-center"
+              {[...dayAttempts].reverse().map((att) => {
+                const proj = isCdsEnglish
+                  ? (att.projectedPaperScore ?? Math.round(att.score * 6 * 100) / 100)
+                  : null;
+                return (
+                  <div
+                    key={att.id}
+                    className="p-4 bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
-                    {loadingReviewId === att.id ? 'Loading…' : 'Review Solutions'}
-                  </button>
-                </div>
-              ))}
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-semibold text-[#23211E] font-mono tabular-nums">
+                        Attempt #{att.attemptNumber} · Score {att.score.toFixed(2)} / {att.maxScore}
+                        {proj !== null ? ` · Proj. ${proj.toFixed(1)}/100` : ''}
+                      </p>
+                      <p className="text-xs text-[#5E5952] font-mono tabular-nums">
+                        {att.correctCount} correct · {att.incorrectCount} incorrect ·{' '}
+                        {att.unansweredCount} skipped · {att.accuracyPct}% accuracy ·{' '}
+                        {new Date(att.submittedAt).toLocaleString()}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenHistoricalAttempt(att)}
+                      disabled={loadingReviewId === att.id}
+                      className="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap self-start sm:self-center"
+                    >
+                      {loadingReviewId === att.id ? 'Loading…' : 'Review Solutions'}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </section>
@@ -471,7 +497,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   // Active Distraction-Free Quiz Mode
   return (
     <div className="pb-24 md:pb-12 pt-1">
-      {/* Compact Session Header Bar (zero mid-word clipping on 320px–430px + tablet palette trigger) */}
+      {/* Compact Session Header Bar (zero mid-word clipping on 320px–430px + responsive palette trigger) */}
       <div className="flex items-center justify-between gap-2 sm:gap-3 pb-3.5 sm:pb-4 mb-5 sm:mb-6 border-b border-[#E6E2DA]">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
@@ -510,12 +536,14 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {/* Tablet Question Palette Toggle (768px–1023px) */}
+          {/* Palette Toggle: Tablet always, AND Desktop when reading-passage split-view owns both columns */}
           <button
             type="button"
             onClick={() => setShowPaletteDrawer(true)}
             aria-label={`Open Question Palette (${attemptedCount} of ${questions.length} answered)`}
-            className="hidden md:inline-flex lg:hidden min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-[#23211E] text-xs sm:text-sm font-medium hover:bg-[#F3F1EC] items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            className={`hidden md:inline-flex ${
+              hasPassage ? '' : 'lg:hidden'
+            } min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-[#23211E] text-xs sm:text-sm font-medium hover:bg-[#F3F1EC] items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0`}
           >
             <Grid className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
             <span className="font-mono tabular-nums">
@@ -544,33 +572,91 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         />
       </div>
 
-      {/* Main 2-Column Workspace on Desktop, Single Column on Mobile */}
+      {/* Mobile / Tablet Collapsible Reading Passage for Cloze & RC */}
+      {hasPassage && currentQuestion?.passageText && (
+        <section
+          aria-label="Reading Passage"
+          className="lg:hidden mb-5 rounded-2xl bg-[#FFFEFA] border border-[#E6E2DA] overflow-hidden"
+        >
+          <button
+            type="button"
+            onClick={() => setMobilePassageOpen((open) => !open)}
+            aria-expanded={mobilePassageOpen}
+            className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left bg-[#F3F1EC]/75 border-b border-[#E6E2DA] cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#23211E] min-w-0">
+              <BookOpen className="w-4 h-4 text-[#264962] shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {currentQuestion.passageTitle || 'Reading Passage'}
+              </span>
+            </span>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#264962] shrink-0">
+              <span>{mobilePassageOpen ? 'Hide' : 'Read'}</span>
+              {mobilePassageOpen ? (
+                <ChevronUp className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-4 h-4" aria-hidden="true" />
+              )}
+            </span>
+          </button>
+          {mobilePassageOpen && (
+            <div className="p-4 max-h-[42vh] overflow-y-auto">
+              <PassagePane
+                passageTitle={undefined}
+                passageText={currentQuestion.passageText}
+                activeBlank={currentQuestion.highlightText}
+                compact
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Main Workspace: Desktop Split-View for Cloze/RC, or Question + Palette Sidebar for Standard */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Question Card (Left / Primary Column) */}
-        <div className="lg:col-span-8 space-y-5">
+        {/* Desktop Pinned Scrollable Reading Pane for Cloze & Reading Comprehension */}
+        {hasPassage && currentQuestion?.passageText && (
+          <aside
+            aria-label="Reading Passage Panel"
+            className="hidden lg:block lg:col-span-6 rounded-2xl bg-[#FFFEFA] border border-[#E6E2DA] p-6 sticky top-20 max-h-[calc(100vh-116px)] overflow-y-auto"
+          >
+            <PassagePane
+              passageTitle={currentQuestion.passageTitle}
+              passageText={currentQuestion.passageText}
+              activeBlank={currentQuestion.highlightText}
+            />
+          </aside>
+        )}
+
+        {/* Question Card Column */}
+        <div className={`${hasPassage ? 'lg:col-span-6' : 'lg:col-span-8'} space-y-5`}>
           {currentQuestion && (
             <article className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-8 space-y-6">
-              {/* Subject + Difficulty badges & bookmark toggle */}
+              {/* Subject + Format / Difficulty metadata & bookmark toggle */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E5952]">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <SubjectBadge subject={currentQuestion.subject} />
+                  <SubjectBadge subject={currentQuestion.subject} compact={isCdsEnglish} />
                   <DifficultyBadge
                     difficulty={currentQuestion.difficulty}
                     difficultyTier={currentQuestion.difficultyTier}
                   />
                   <span className="text-[#5E5952] text-[11px] sm:text-xs">
-                    {currentQuestion.subtopic}
-                    {currentQuestion.topic && currentQuestion.topic !== currentQuestion.subtopic
-                      ? ` · ${currentQuestion.topic}`
-                      : ''}
+                    {formatQuestionMetadataLine(
+                      currentFormatLabel,
+                      currentQuestion.subtopic,
+                      currentQuestion.topic
+                    )}
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5 shrink-0">
                   <span className="font-mono text-[11px] tabular-nums">
-                    {currentQuestion.sourceClassification}
-                    {currentQuestion.pyqYear ?? currentQuestion.sourceYear
-                      ? ` (${currentQuestion.pyqYear ?? currentQuestion.sourceYear})`
-                      : ''}
+                    {currentQuestion.examCycle
+                      ? currentQuestion.examCycle
+                      : `${currentQuestion.sourceClassification}${
+                          currentQuestion.pyqYear ?? currentQuestion.sourceYear
+                            ? ` (${currentQuestion.pyqYear ?? currentQuestion.sourceYear})`
+                            : ''
+                        }`}
                   </span>
                   {onToggleBookmark && (
                     <button
@@ -601,13 +687,15 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 </div>
               </div>
 
-              {/* Question Stem */}
-              <h2 className="font-sans text-base sm:text-lg font-medium text-[#23211E] leading-relaxed">
-                <span className="font-mono text-[#5E5952] mr-2 tabular-nums">
-                  {currentQuestion.order}.
-                </span>
-                {currentQuestion.stem}
-              </h2>
+              {/* Specialized Safe Question Stem Renderer */}
+              <QuestionStemRenderer
+                stem={currentQuestion.stem}
+                orderNumber={currentQuestion.order}
+                questionFormat={currentQuestion.questionFormat}
+                parts={currentQuestion.parts}
+                s1={currentQuestion.s1}
+                s6={currentQuestion.s6}
+              />
 
               {/* Selectable Options A-D */}
               <div
@@ -624,7 +712,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                       role="radio"
                       aria-checked={selected}
                       onClick={() => handleSelectOption(currentQuestion.id, key)}
-                      className={`w-full text-left min-h-[56px] rounded-xl border px-4 py-3.5 flex items-start gap-3.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#264962] ${
+                      className={`w-full text-left min-h-[54px] rounded-xl border px-4 py-3.5 flex items-start gap-3.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#264962] ${
                         selected
                           ? 'bg-[#EAF2F7] border-[#264962] text-[#1A3548]'
                           : 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC] hover:border-[#CFC9BE]'
@@ -650,7 +738,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               {/* Footer Row inside card: Clear Selection + Reference Note */}
               <div className="pt-4 border-t border-[#F3F1EC] flex flex-wrap items-center justify-between gap-3 text-xs text-[#5E5952]">
                 <span>
-                  Answers and explanations unlock after final submission (+2.00 / −0.67 / 0).
+                  {isCdsEnglish
+                    ? 'Solutions unlock after final submission (+0.833 correct / −0.277 incorrect / 0 unattempted).'
+                    : 'Answers and explanations unlock after final submission (+2.00 / −0.67 / 0).'}
                 </span>
                 {answers[currentQuestion.id] && (
                   <button
@@ -684,7 +774,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPaletteDrawer(true)}
-                className="lg:hidden min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-mono font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
+                className={`${
+                  hasPassage ? '' : 'lg:hidden'
+                } min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-mono font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer tabular-nums`}
               >
                 <Grid className="w-3.5 h-3.5 text-[#5E5952]" aria-hidden="true" />
                 <span>
@@ -715,72 +807,88 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           </div>
         </div>
 
-        {/* Desktop Question Palette Sidebar */}
-        <aside className="hidden lg:block lg:col-span-4 rounded-2xl bg-white border border-[#E6E2DA] p-6 space-y-5 sticky top-20">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-base font-semibold text-[#23211E]">
-              Question Palette
-            </h2>
-            <span className="font-mono text-xs text-[#5E5952] tabular-nums">
-              {attemptedCount}/{questions.length} answered
-            </span>
-          </div>
-
-          <div className="grid grid-cols-5 gap-2">
-            {questions.map((q, idx) => {
-              const isCurrent = idx === currentIndex;
-              const isAttempted = Boolean(answers[q.id]);
-
-              let btnStyle = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC]';
-              if (isCurrent) {
-                btnStyle = 'bg-[#23211E] text-white border-[#23211E]';
-              } else if (isAttempted) {
-                btnStyle = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
-              }
-
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => handleNavigate(idx)}
-                  aria-label={`Go to Question ${idx + 1}, ${
-                    isAttempted ? 'Attempted' : 'Unanswered'
-                  }`}
-                  className={`h-10 rounded-xl border font-mono text-xs tabular-nums flex items-center justify-center cursor-pointer ${btnStyle}`}
-                >
-                  {idx + 1}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Explicit Legend */}
-          <div className="pt-3 border-t border-[#F3F1EC] space-y-2 text-xs text-[#5E5952]">
+        {/* Desktop Question Palette Sidebar (standard mode when reading pane is not active) */}
+        {!hasPassage && (
+          <aside className="hidden lg:block lg:col-span-4 rounded-2xl bg-white border border-[#E6E2DA] p-6 space-y-5 sticky top-20">
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-[#EBF2EC] border border-[#C8DACB]" />
-                <span>Attempted</span>
+              <h2 className="font-display text-base font-semibold text-[#23211E]">
+                Question Palette
+              </h2>
+              <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+                {attemptedCount}/{questions.length} answered
               </span>
-              <span className="font-mono tabular-nums text-[#23211E]">{attemptedCount}</span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-[#FAF9F6] border border-[#E6E2DA]" />
-                <span>Unanswered</span>
-              </span>
-              <span className="font-mono tabular-nums text-[#23211E]">{unansweredCount}</span>
-            </div>
-          </div>
 
-          {/* Difficulty Structure Reference */}
-          <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
-            <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
-            <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
-            <p className="font-mono text-[11px] tabular-nums">
-              Q13–17 Advanced · Q18–20 Challenging
-            </p>
-          </div>
-        </aside>
+            <div className="grid grid-cols-5 gap-2">
+              {questions.map((q, idx) => {
+                const isCurrent = idx === currentIndex;
+                const isAttempted = Boolean(answers[q.id]);
+
+                let btnStyle = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC]';
+                if (isCurrent) {
+                  btnStyle = 'bg-[#23211E] text-white border-[#23211E]';
+                } else if (isAttempted) {
+                  btnStyle = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
+                }
+
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => handleNavigate(idx)}
+                    aria-label={`Go to Question ${idx + 1}, ${
+                      isAttempted ? 'Attempted' : 'Unanswered'
+                    }`}
+                    className={`h-10 rounded-xl border font-mono text-xs tabular-nums flex items-center justify-center cursor-pointer ${btnStyle}`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Explicit Legend */}
+            <div className="pt-3 border-t border-[#F3F1EC] space-y-2 text-xs text-[#5E5952]">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-3.5 h-3.5 rounded bg-[#EBF2EC] border border-[#C8DACB]" />
+                  <span>Attempted</span>
+                </span>
+                <span className="font-mono tabular-nums text-[#23211E]">{attemptedCount}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-2">
+                  <span className="w-3.5 h-3.5 rounded bg-[#FAF9F6] border border-[#E6E2DA]" />
+                  <span>Unanswered</span>
+                </span>
+                <span className="font-mono tabular-nums text-[#23211E]">{unansweredCount}</span>
+              </div>
+            </div>
+
+            {/* Marking / Structure Reference */}
+            <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
+              {isCdsEnglish ? (
+                <>
+                  <p className="font-medium text-[#23211E]">Official CDS English Scoring</p>
+                  <p className="font-mono text-[11px] tabular-nums">
+                    +0.833 correct · −0.277 wrong · 0 skipped
+                  </p>
+                  <p className="font-mono text-[11px] tabular-nums">
+                    20 Qs = 16.67 max · Projected / 100
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
+                  <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
+                  <p className="font-mono text-[11px] tabular-nums">
+                    Q13–17 Advanced · Q18–20 Challenging
+                  </p>
+                </>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
 
       {/* Mobile Compact Bottom Quiz Bar (<= 58px height for 15% sticky budget) */}
@@ -826,10 +934,12 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         )}
       </div>
 
-      {/* Responsive Question Palette Sheet (Mobile) / Slide-Over Drawer (Tablet 768px–1023px) */}
+      {/* Responsive Question Palette Sheet (Mobile) / Slide-Over Drawer (Tablet + Desktop Split-View) */}
       {showPaletteDrawer && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:items-stretch md:justify-end lg:hidden"
+          className={`fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:items-stretch md:justify-end ${
+            hasPassage ? '' : 'lg:hidden'
+          }`}
           role="dialog"
           aria-modal="true"
           aria-label="Question Palette"
@@ -900,11 +1010,22 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             </div>
 
             <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
-              <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
-              <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
-              <p className="font-mono text-[11px] tabular-nums">
-                Q13–17 Advanced · Q18–20 Challenging
-              </p>
+              {isCdsEnglish ? (
+                <>
+                  <p className="font-medium text-[#23211E]">Official CDS English Scoring</p>
+                  <p className="font-mono text-[11px] tabular-nums">
+                    +0.833 correct · −0.277 wrong · 0 skipped
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
+                  <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
+                  <p className="font-mono text-[11px] tabular-nums">
+                    Q13–17 Advanced · Q18–20 Challenging
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -927,8 +1048,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 Submit {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Test?
               </h2>
               <p className="text-sm text-[#5E5952]">
-                Your responses will be graded on the server using the official UPSC CAPF Paper-I
-                marking scheme.
+                {isCdsEnglish
+                  ? 'Your responses will be server-scored using the official UPSC CDS English marking rule and projected to the 100-mark paper scale.'
+                  : 'Your responses will be graded on the server using the official UPSC CAPF Paper-I marking scheme.'}
               </p>
             </div>
 
@@ -949,8 +1071,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
             <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-3.5 text-xs text-[#5E5952] leading-relaxed">
               <span className="font-semibold text-[#23211E]">Scoring Rule: </span>
-              +2.00 marks per correct answer, −0.67 (1/3rd) penalty per incorrect answer, and 0
-              marks for unattempted questions.
+              {isCdsEnglish
+                ? '+0.833 (+100/120) marks per correct answer, −0.277 (−1/3rd) penalty per incorrect answer, and 0 marks for unattempted questions. Max 16.67 per 20-question session (projected / 100).'
+                : '+2.00 marks per correct answer, −0.67 (1/3rd) penalty per incorrect answer, and 0 marks for unattempted questions.'}
             </div>
 
             {submitError && (
@@ -983,3 +1106,4 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     </div>
   );
 };
+

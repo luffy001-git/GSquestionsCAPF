@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -17,22 +17,25 @@ import { getSubjectMeta } from '../data/subjects';
 import { fetchNcertWeakChapters } from '../lib/apiClient';
 import { SubjectBadge } from './QuestionBadges';
 import type {
+  ExamId,
   NcertChapterWeakness,
-  PaperOneSubjectSlug,
+  PracticeTrackSlug,
   StoredQuizAttempt,
   UserProgressMetrics,
 } from '../types/quiz';
 
 interface ProgressDashboardProps {
-  activeSubject: PaperOneSubjectSlug;
+  activeExam: ExamId;
+  activeSubject: PracticeTrackSlug;
   progress: UserProgressMetrics;
   attempts: StoredQuizAttempt[];
-  onOpenDay: (subject: PaperOneSubjectSlug, day: number) => void;
+  onOpenDay: (subject: PracticeTrackSlug, day: number) => void;
   onReviewAttempt: (attempt: StoredQuizAttempt) => void;
   onOpenMistakesForChapter?: (ncertChapterLabel: string) => void;
 }
 
 export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
+  activeExam,
   activeSubject,
   progress,
   attempts,
@@ -40,12 +43,24 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
   onReviewAttempt,
   onOpenMistakesForChapter,
 }) => {
+  const isCds = activeExam === 'cds';
   const [weakView, setWeakView] = useState<'ncert' | 'topic'>('ncert');
   const [weakChapters, setWeakChapters] = useState<NcertChapterWeakness[]>([]);
   const [weakChaptersLoading, setWeakChaptersLoading] = useState(false);
 
+  const examAttempts = useMemo(
+    () =>
+      attempts.filter((att) =>
+        isCds
+          ? att.examId === 'cds' || att.practiceSubject === 'cds-english'
+          : att.examId !== 'cds' && att.practiceSubject !== 'cds-english'
+      ),
+    [attempts, isCds]
+  );
+
+  // Only fetch NCERT chapter weaknesses for CAPF Paper I
   useEffect(() => {
-    if (attempts.length === 0) {
+    if (isCds || examAttempts.length === 0) {
       setWeakChapters([]);
       setWeakChaptersLoading(false);
       return;
@@ -53,7 +68,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
 
     const controller = new AbortController();
     setWeakChaptersLoading(true);
-    fetchNcertWeakChapters(attempts, controller.signal)
+    fetchNcertWeakChapters(examAttempts, controller.signal)
       .then((chapters) => {
         setWeakChapters(chapters);
       })
@@ -67,7 +82,33 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
       });
 
     return () => controller.abort();
-  }, [attempts]);
+  }, [examAttempts, isCds]);
+
+  // Topic accuracy aggregation for CDS English chart
+  const cdsTopicChartData = useMemo(() => {
+    if (!isCds) return [];
+    const map = new Map<string, { topic: string; attempted: number; correct: number }>();
+    for (const att of examAttempts) {
+      for (const tb of att.topicBreakdown ?? []) {
+        const entry = map.get(tb.topic) ?? { topic: tb.topic, attempted: 0, correct: 0 };
+        entry.attempted += tb.attempted;
+        entry.correct += tb.correct;
+        map.set(tb.topic, entry);
+      }
+    }
+    return Array.from(map.values())
+      .filter((item) => item.attempted > 0)
+      .map((item) => ({
+        topic: item.topic.length > 22 ? `${item.topic.slice(0, 21)}…` : item.topic,
+        fullTopic: item.topic,
+        accuracyPct: Math.round((item.correct / item.attempted) * 100),
+        attempted: item.attempted,
+      }))
+      .sort((a, b) => a.accuracyPct - b.accuracyPct)
+      .slice(0, 8);
+  }, [examAttempts, isCds]);
+
+  const effectiveStartSubject: PracticeTrackSlug = isCds ? 'cds-english' : activeSubject;
 
   if (progress.totalAttempts === 0) {
     return (
@@ -77,19 +118,20 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
         </div>
         <div className="space-y-2">
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
-            No Study Data Recorded Yet
+            {isCds ? 'No CDS English Sessions Recorded Yet' : 'No Study Data Recorded Yet'}
           </h1>
           <p className="text-sm text-[#5E5952] leading-relaxed max-w-md mx-auto">
-            Your real-time accuracy, daily scores, subject mastery, weak topics, and study streak
-            will appear here immediately after you submit your first 20-question session.
+            {isCds
+              ? 'Your projected 100-mark CDS English score, topic accuracy across grammar, vocabulary, ordering, and comprehension, and study streak will appear here after your first 20-question session.'
+              : 'Your real-time accuracy, daily scores, subject mastery, weak topics, and study streak will appear here immediately after you submit your first 20-question session.'}
           </p>
         </div>
         <button
           type="button"
-          onClick={() => onOpenDay(activeSubject, 1)}
+          onClick={() => onOpenDay(effectiveStartSubject, 1)}
           className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer"
         >
-          <span>Start {getSubjectMeta(activeSubject).shortName} · Day 01</span>
+          <span>Start {getSubjectMeta(effectiveStartSubject).shortName} · Day 01</span>
           <ArrowRight className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
@@ -105,10 +147,35 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
     0
   );
 
-  const minTrendScore = Math.min(0, ...progress.historicalTrend.map((p) => p.score));
-  const yDomainMin = minTrendScore < 0 ? Math.floor(minTrendScore / 10) * 10 : 0;
-  const scoreTicks =
-    yDomainMin < 0
+  const cdsCompletedDays = progress.subjectCompletedDays['cds-english'] ?? 0;
+  const cdsInProgressDays = progress.subjectInProgressDays['cds-english'] ?? 0;
+  const cdsAvgProjected = Math.round(progress.averageScore * 6 * 10) / 10;
+
+  const trendData = isCds
+    ? progress.historicalTrend.map((pt) => ({
+        ...pt,
+        projectedScore: Math.round(pt.score * 6 * 10) / 10,
+      }))
+    : progress.historicalTrend;
+
+  const minTrendScore = isCds
+    ? Math.min(0, ...trendData.map((p) => ('projectedScore' in p ? (p as { projectedScore: number }).projectedScore : p.score)))
+    : Math.min(0, ...progress.historicalTrend.map((p) => p.score));
+
+  const yDomainMin = isCds
+    ? minTrendScore < 0
+      ? Math.floor(minTrendScore / 20) * 20
+      : 0
+    : minTrendScore < 0
+      ? Math.floor(minTrendScore / 10) * 10
+      : 0;
+
+  const yDomainMax = isCds ? 100 : 40;
+  const scoreTicks = isCds
+    ? yDomainMin < 0
+      ? [yDomainMin, 0, 25, 50, 75, 100]
+      : [0, 25, 50, 75, 100]
+    : yDomainMin < 0
       ? [yDomainMin, 0, 10, 20, 30, 40]
       : [0, 10, 20, 30, 40];
 
@@ -127,9 +194,13 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#E6E2DA]">
         <div className="space-y-1">
-          <p className="text-xs text-[#5E5952]">Real-Time Study Tracker · Stored Session Data</p>
+          <p className="text-xs text-[#5E5952]">
+            {isCds
+              ? 'UPSC CDS · English Paper · Real-Time Study Tracker'
+              : 'UPSC CAPF (AC) Paper I · Real-Time Study Tracker'}
+          </p>
           <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#23211E]">
-            Performance &amp; Mastery Analytics
+            {isCds ? 'CDS English Performance Analytics' : 'Performance & Mastery Analytics'}
           </h1>
         </div>
         <p className="font-mono text-xs text-[#5E5952] tabular-nums">
@@ -154,24 +225,42 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           </p>
         </div>
 
-        <div className="rounded-2xl bg-[#EBF2EC] border border-[#C8DACB] p-5 space-y-1">
-          <p className="text-xs text-[#254D34]">Overall Accuracy</p>
-          <p className="font-mono text-2xl sm:text-3xl font-semibold text-[#254D34] tabular-nums">
-            {progress.overallAccuracyPct}%
-          </p>
-          <p className="text-xs text-[#254D34]/80 font-mono tabular-nums">
-            Avg score {progress.averageScore.toFixed(2)} / 40
-          </p>
-        </div>
+        {isCds ? (
+          <div className="rounded-2xl bg-[#EBF2EC] border border-[#C8DACB] p-5 space-y-1">
+            <p className="text-xs text-[#254D34]">Avg Projected Score</p>
+            <p className="font-mono text-2xl sm:text-3xl font-semibold text-[#254D34] tabular-nums">
+              {cdsAvgProjected.toFixed(1)}
+              <span className="text-base font-normal text-[#254D34]/70"> / 100</span>
+            </p>
+            <p className="text-xs text-[#254D34]/80 font-mono tabular-nums">
+              Avg 20-Q: {progress.averageScore.toFixed(2)} / 16.67 · {progress.overallAccuracyPct}% acc
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-[#EBF2EC] border border-[#C8DACB] p-5 space-y-1">
+            <p className="text-xs text-[#254D34]">Overall Accuracy</p>
+            <p className="font-mono text-2xl sm:text-3xl font-semibold text-[#254D34] tabular-nums">
+              {progress.overallAccuracyPct}%
+            </p>
+            <p className="text-xs text-[#254D34]/80 font-mono tabular-nums">
+              Avg score {progress.averageScore.toFixed(2)} / 40
+            </p>
+          </div>
+        )}
 
         <div className="rounded-2xl bg-[#EAF2F7] border border-[#C9DCE8] p-5 space-y-1">
-          <p className="text-xs text-[#264962]">Subject Days Completed</p>
+          <p className="text-xs text-[#264962]">
+            {isCds ? 'CDS Days Completed' : 'Subject Days Completed'}
+          </p>
           <p className="font-mono text-2xl sm:text-3xl font-semibold text-[#264962] tabular-nums">
-            {totalCompletedAcrossSubjects}
-            <span className="text-base font-normal text-[#264962]/70"> / 250</span>
+            {isCds ? cdsCompletedDays : totalCompletedAcrossSubjects}
+            <span className="text-base font-normal text-[#264962]/70">
+              {' '}
+              / {isCds ? '50' : '250'}
+            </span>
           </p>
           <p className="text-xs text-[#264962]/80">
-            {totalInProgressAcrossSubjects} currently in progress
+            {isCds ? cdsInProgressDays : totalInProgressAcrossSubjects} currently in progress
           </p>
         </div>
 
@@ -193,27 +282,29 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
 
       {/* Recharts Visualizations */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Chart 1: Improvement Over Time (Daily Quiz Scores & Accuracy) */}
+        {/* Chart 1: Score Progression */}
         <div className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#23211E]">
-              Score Progression Over Time
+              {isCds ? 'Projected 100-Mark Score Trend' : 'Score Progression Over Time'}
             </h2>
             <p className="text-xs text-[#5E5952] mt-0.5">
-              Official CAPF Paper-I net score (out of 40) across your chronological attempts.
+              {isCds
+                ? 'Projected 120-question CDS English score (out of 100) across chronological sessions.'
+                : 'Official CAPF Paper-I net score (out of 40) across your chronological attempts.'}
             </p>
           </div>
 
           <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart
-                data={progress.historicalTrend}
+                data={trendData}
                 margin={{ top: 10, right: 24, left: -12, bottom: 4 }}
               >
                 <defs>
                   <linearGradient id="scoreSageFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2D5A3F" stopOpacity={0.22} />
-                    <stop offset="95%" stopColor="#2D5A3F" stopOpacity={0.02} />
+                    <stop offset="5%" stopColor={isCds ? '#264962' : '#2D5A3F'} stopOpacity={0.22} />
+                    <stop offset="95%" stopColor={isCds ? '#264962' : '#2D5A3F'} stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" vertical={false} />
@@ -227,7 +318,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                   tickLine={false}
                 />
                 <YAxis
-                  domain={[yDomainMin, 40]}
+                  domain={[yDomainMin, yDomainMax]}
                   ticks={scoreTicks}
                   tick={{ fontSize: 11, fill: '#5E5952' }}
                   axisLine={false}
@@ -242,246 +333,300 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                   }}
                   formatter={(value: unknown, name: unknown) => {
                     const num = Number(value ?? 0);
+                    if (name === 'projectedScore') {
+                      return [`${num.toFixed(1)} / 100`, 'Projected CDS Score'];
+                    }
                     if (name === 'score') return [`${num.toFixed(2)} / 40`, 'CAPF Score'];
                     return [`${num}%`, 'Accuracy'];
                   }}
                 />
                 <Area
                   type="monotone"
-                  dataKey="score"
-                  stroke="#254D34"
+                  dataKey={isCds ? 'projectedScore' : 'score'}
+                  stroke={isCds ? '#264962' : '#254D34'}
                   strokeWidth={2}
                   fill="url(#scoreSageFill)"
-                  activeDot={{ r: 5, fill: '#254D34' }}
+                  activeDot={{ r: 5, fill: isCds ? '#264962' : '#254D34' }}
                 />
               </AreaChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Chart 2: Subject-Wise Accuracy */}
+        {/* Chart 2: Topic Accuracy (CDS) or Subject-Wise Accuracy (CAPF) */}
         <div className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#23211E]">
-              Subject-Wise Accuracy (%)
+              {isCds ? 'CDS English Topic Accuracy (%)' : 'Subject-Wise Accuracy (%)'}
             </h2>
             <p className="text-xs text-[#5E5952] mt-0.5">
-              Accuracy across all five official UPSC CAPF (AC) Paper-I subjects from your attempts.
+              {isCds
+                ? 'Accuracy across your attempted CDS English grammar, vocabulary, ordering, and passage topics.'
+                : 'Accuracy across all five official UPSC CAPF (AC) Paper-I subjects from your attempts.'}
             </p>
           </div>
 
           <div className="h-[260px] w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={subjectChartData}
-                layout="vertical"
-                margin={{ top: 4, right: 20, left: 10, bottom: 4 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" horizontal={false} />
-                <XAxis
-                  type="number"
-                  domain={[0, 100]}
-                  tick={{ fontSize: 11, fill: '#5E5952' }}
-                  axisLine={{ stroke: '#E6E2DA' }}
-                  tickLine={false}
-                  unit="%"
-                />
-                <YAxis
-                  type="category"
-                  dataKey="shortName"
-                  width={126}
-                  tick={{ fontSize: 11, fill: '#23211E' }}
-                  axisLine={false}
-                  tickLine={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#FFFFFF',
-                    border: '1px solid #E6E2DA',
-                    borderRadius: '12px',
-                    fontSize: '12px',
-                  }}
-                  formatter={(value: unknown) => [`${Number(value ?? 0)}%`, 'Accuracy']}
-                />
-                <Bar dataKey="accuracyPct" radius={[0, 6, 6, 0]} barSize={20}>
-                  {subjectChartData.map((entry) => (
-                    <Cell key={entry.subject} fill={entry.accentHex} />
-                  ))}
-                </Bar>
-              </BarChart>
+              {isCds ? (
+                <BarChart
+                  data={cdsTopicChartData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 20, left: 10, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" horizontal={false} />
+                  <XAxis
+                    type="number"
+                    domain={[0, 100]}
+                    tick={{ fontSize: 11, fill: '#5E5952' }}
+                    axisLine={{ stroke: '#E6E2DA' }}
+                    tickLine={false}
+                    unit="%"
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="topic"
+                    width={134}
+                    tick={{ fontSize: 11, fill: '#23211E' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #E6E2DA',
+                      borderRadius: '12px',
+                      fontSize: '12px',
+                    }}
+                    formatter={(value: unknown) => [`${Number(value ?? 0)}%`, 'Accuracy']}
+                  />
+                  <Bar dataKey="accuracyPct" radius={[0, 6, 6, 0]} barSize={20}>
+                    {cdsTopicChartData.map((entry) => (
+                      <Cell
+                        key={entry.fullTopic}
+                        fill={entry.accuracyPct < 65 ? '#864427' : '#264962'}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              ) : (
+                <BarChart
+                  data={subjectChartData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 20, left: 10, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#EFECE5" horizontal={false} />
+                  <XAxis
+                    type="number"
+                    domain={[0, 100]}
+                    tick={{ fontSize: 11, fill: '#5E5952' }}
+                    axisLine={{ stroke: '#E6E2DA' }}
+                    tickLine={false}
+                    unit="%"
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="shortName"
+                    width={134}
+                    tick={{ fontSize: 11, fill: '#23211E' }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #E6E2DA',
+                      borderRadius: '12px',
+                      fontSize: '12px',
+                    }}
+                    formatter={(value: unknown) => [`${Number(value ?? 0)}%`, 'Accuracy']}
+                  />
+                  <Bar dataKey="accuracyPct" radius={[0, 6, 6, 0]} barSize={20}>
+                    {subjectChartData.map((entry) => (
+                      <Cell key={entry.subject} fill={entry.accentHex} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              )}
             </ResponsiveContainer>
           </div>
         </div>
       </section>
 
-      {/* All 5 Paper-I Subjects — Accuracy & Official Score Breakdown */}
-      <section
-        className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-5"
-        aria-label="Paper-I Subject-Wise Accuracy and Score Breakdown"
-      >
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-4 border-b border-[#F3F1EC]">
-          <div>
-            <h2 className="font-display text-lg font-semibold text-[#23211E]">
-              All 5 Paper-I Subjects — Accuracy &amp; Score Breakdown
-            </h2>
-            <p className="text-xs text-[#5E5952] mt-0.5">
-              Cumulative accuracy and net Paper-I score (+2.00 correct, −0.67 incorrect) per
-              syllabus subject.
-            </p>
+      {/* CAPF Only: All 5 Paper-I Subjects — Accuracy & Official Score Breakdown */}
+      {!isCds && (
+        <section
+          className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-5"
+          aria-label="Paper-I Subject-Wise Accuracy and Score Breakdown"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-4 border-b border-[#F3F1EC]">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#23211E]">
+                All 5 Paper-I Subjects — Accuracy &amp; Score Breakdown
+              </h2>
+              <p className="text-xs text-[#5E5952] mt-0.5">
+                Cumulative accuracy and net Paper-I score (+2.00 correct, −0.67 incorrect) per
+                syllabus subject.
+              </p>
+            </div>
+            <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+              {progress.subjectStats.filter((s) => s.attempted > 0).length} / 5 subjects attempted
+            </span>
           </div>
-          <span className="font-mono text-xs text-[#5E5952] tabular-nums">
-            {progress.subjectStats.filter((s) => s.attempted > 0).length} / 5 subjects attempted
-          </span>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {progress.subjectStats.map((stat) => {
-            const meta = getSubjectMeta(stat.subject);
-            const hasAttempts = stat.attempted > 0;
-            const completedDays = progress.subjectCompletedDays[stat.subject] ?? 0;
-            const summariesForSubject = progress.subjectDaySummaries[stat.subject] ?? {};
-            let nextDay = 1;
-            for (let d = 1; d <= 50; d += 1) {
-              if (summariesForSubject[d]?.status === 'In progress') {
-                nextDay = d;
-                break;
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {progress.subjectStats.map((stat) => {
+              const meta = getSubjectMeta(stat.subject);
+              const hasAttempts = stat.attempted > 0;
+              const completedDays = progress.subjectCompletedDays[stat.subject] ?? 0;
+              const summariesForSubject = progress.subjectDaySummaries[stat.subject] ?? {};
+              let nextDay = 1;
+              for (let d = 1; d <= 50; d += 1) {
+                if (summariesForSubject[d]?.status === 'In progress') {
+                  nextDay = d;
+                  break;
+                }
+                if ((summariesForSubject[d]?.status ?? 'Not started') === 'Not started') {
+                  nextDay = d;
+                  break;
+                }
               }
-              if ((summariesForSubject[d]?.status ?? 'Not started') === 'Not started') {
-                nextDay = d;
-                break;
-              }
-            }
-            const netLabel =
-              stat.netScore > 0
-                ? `+${stat.netScore.toFixed(2)}`
-                : stat.netScore < 0
-                  ? stat.netScore.toFixed(2)
-                  : '0.00';
+              const netLabel =
+                stat.netScore > 0
+                  ? `+${stat.netScore.toFixed(2)}`
+                  : stat.netScore < 0
+                    ? stat.netScore.toFixed(2)
+                    : '0.00';
 
-            return (
-              <div
-                key={stat.subject}
-                className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 flex flex-col justify-between gap-3.5"
-              >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <SubjectBadge subject={stat.subject} compact />
-                    <span
-                      className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
-                        !hasAttempts
-                          ? 'text-[#78726A]'
-                          : stat.netScore < 0
-                            ? 'text-[#864427]'
-                            : 'text-[#254D34]'
-                      }`}
+              return (
+                <div
+                  key={stat.subject}
+                  className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-4 flex flex-col justify-between gap-3.5"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <SubjectBadge subject={stat.subject} compact />
+                      <span
+                        className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
+                          !hasAttempts
+                            ? 'text-[#78726A]'
+                            : stat.netScore < 0
+                              ? 'text-[#864427]'
+                              : 'text-[#254D34]'
+                        }`}
+                      >
+                        {hasAttempts ? `${netLabel} pts` : 'Not attempted'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-[#23211E] leading-snug">{meta.name}</p>
+                      <span className="font-mono text-[11px] text-[#5E5952] tabular-nums shrink-0">
+                        {completedDays}/50 days
+                      </span>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-baseline justify-between text-xs font-mono tabular-nums">
+                        <span className="text-[#5E5952]">
+                          {stat.correct}/{stat.attempted} correct
+                          {stat.incorrect > 0 ? ` · ${stat.incorrect} wrong` : ''}
+                        </span>
+                        <span className="font-semibold text-[#23211E]">
+                          {hasAttempts ? `${stat.accuracyPct}%` : '—'}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-[#EBE8E1] overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${hasAttempts ? stat.accuracyPct : 0}%`,
+                            backgroundColor: meta.accentHex,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#EFECE5] flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#5E5952]">
+                      {!hasAttempts
+                        ? 'Start 50-day track'
+                        : stat.accuracyPct < 70
+                          ? 'Needs targeted drill'
+                          : 'Maintain accuracy'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onOpenDay(stat.subject, nextDay)}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                     >
-                      {hasAttempts ? `${netLabel} pts` : 'Not attempted'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-medium text-[#23211E] leading-snug">{meta.name}</p>
-                    <span className="font-mono text-[11px] text-[#5E5952] tabular-nums shrink-0">
-                      {completedDays}/50 days
-                    </span>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-baseline justify-between text-xs font-mono tabular-nums">
-                      <span className="text-[#5E5952]">
-                        {stat.correct}/{stat.attempted} correct
-                        {stat.incorrect > 0 ? ` · ${stat.incorrect} wrong` : ''}
-                      </span>
-                      <span className="font-semibold text-[#23211E]">
-                        {hasAttempts ? `${stat.accuracyPct}%` : '—'}
-                      </span>
-                    </div>
-                    <div className="w-full h-1.5 rounded-full bg-[#EBE8E1] overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${hasAttempts ? stat.accuracyPct : 0}%`,
-                          backgroundColor: meta.accentHex,
-                        }}
-                      />
-                    </div>
+                      <span>Practice Day {nextDay}</span>
+                      <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
-                <div className="pt-2 border-t border-[#EFECE5] flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-[#5E5952]">
-                    {!hasAttempts
-                      ? 'Start 50-day track'
-                      : stat.accuracyPct < 70
-                        ? 'Needs targeted drill'
-                        : 'Maintain accuracy'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onOpenDay(stat.subject, nextDay)}
-                    className="min-h-[34px] px-3 py-1 rounded-lg bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                  >
-                    <span>Practice Day {nextDay}</span>
-                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* NCERT Quick-Revision Weak Areas & Historical Performance */}
+      {/* Weak Areas & Historical Performance */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Weak Areas Grouped by Exact NCERT Class & Chapter */}
+        {/* Weak Areas Panel (NCERT + Topic for CAPF; Weak English Topics for CDS) */}
         <div className="lg:col-span-6 rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#23211E]">
-                NCERT Quick-Revision Focus
+                {isCds ? 'CDS English Weak Topics' : 'NCERT Quick-Revision Focus'}
               </h2>
               <p className="text-xs text-[#5E5952] mt-0.5">
-                {weakView === 'ncert'
-                  ? 'Exact NCERT Class & Chapters to re-read based on your missed questions.'
-                  : 'Topics with incorrect responses or accuracy below 80%, ranked by urgency.'}
+                {isCds
+                  ? 'Grammar, vocabulary, ordering, and passage topics below 80% accuracy, ranked by urgency.'
+                  : weakView === 'ncert'
+                    ? 'Exact NCERT Class & Chapters to re-read based on your missed questions.'
+                    : 'Topics with incorrect responses or accuracy below 80%, ranked by urgency.'}
               </p>
             </div>
 
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] self-start shrink-0"
-              role="tablist"
-              aria-label="Weak areas grouping mode"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={weakView === 'ncert'}
-                onClick={() => setWeakView('ncert')}
-                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                  weakView === 'ncert'
-                    ? 'bg-white text-[#23211E] shadow-xs'
-                    : 'text-[#5E5952] hover:text-[#23211E]'
-                }`}
+            {!isCds && (
+              <div
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] self-start shrink-0"
+                role="tablist"
+                aria-label="Weak areas grouping mode"
               >
-                By NCERT Chapter
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={weakView === 'topic'}
-                onClick={() => setWeakView('topic')}
-                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-                  weakView === 'topic'
-                    ? 'bg-white text-[#23211E] shadow-xs'
-                    : 'text-[#5E5952] hover:text-[#23211E]'
-                }`}
-              >
-                By Topic
-              </button>
-            </div>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={weakView === 'ncert'}
+                  onClick={() => setWeakView('ncert')}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    weakView === 'ncert'
+                      ? 'bg-white text-[#23211E] shadow-xs'
+                      : 'text-[#5E5952] hover:text-[#23211E]'
+                  }`}
+                >
+                  By NCERT Chapter
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={weakView === 'topic'}
+                  onClick={() => setWeakView('topic')}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                    weakView === 'topic'
+                      ? 'bg-white text-[#23211E] shadow-xs'
+                      : 'text-[#5E5952] hover:text-[#23211E]'
+                  }`}
+                >
+                  By Topic
+                </button>
+              </div>
+            )}
           </div>
 
-          {weakView === 'ncert' ? (
+          {!isCds && weakView === 'ncert' ? (
             weakChaptersLoading ? (
               <div className="py-6 text-center text-xs text-[#5E5952]">
                 Mapping weak areas to NCERT chapters…
@@ -557,7 +702,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                     <p className="text-sm font-medium text-[#23211E] truncate">{topic.topic}</p>
                     <p className="text-xs text-[#5E5952]">
                       {getSubjectMeta(topic.subject).shortName}
-                      {topic.ncertRef
+                      {!isCds && topic.ncertRef
                         ? ` · ${
                             topic.ncertRef.class.startsWith('Class')
                               ? `NCERT ${topic.ncertRef.class}`
@@ -584,7 +729,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
         <div className="lg:col-span-6 rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
           <div>
             <h2 className="font-display text-lg font-semibold text-[#23211E]">
-              Historical Quiz Attempts
+              {isCds ? 'Historical CDS English Attempts' : 'Historical Quiz Attempts'}
             </h2>
             <p className="text-xs text-[#5E5952] mt-0.5">
               Every submission is recorded permanently without overwriting previous attempts.
@@ -596,16 +741,19 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
               <thead>
                 <tr className="border-b border-[#E6E2DA] text-[#5E5952] text-xs">
                   <th className="py-2.5 pr-2 font-medium">Session</th>
-                  <th className="py-2.5 px-2 font-medium">Score</th>
+                  <th className="py-2.5 px-2 font-medium">{isCds ? 'Score / Proj.' : 'Score'}</th>
                   <th className="py-2.5 px-2 font-medium">Acc.</th>
                   <th className="py-2.5 px-2 font-medium hidden xl:table-cell">C/W/S</th>
                   <th className="py-2.5 pl-2 font-medium text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F3F1EC]">
-                {[...attempts].reverse().map((att) => {
-                  const attSubj = att.practiceSubject ?? 'general-science';
+                {[...examAttempts].reverse().map((att) => {
+                  const attSubj = att.practiceSubject ?? (isCds ? 'cds-english' : 'general-science');
                   const subjShort = getSubjectMeta(attSubj).shortName;
+                  const proj = isCds
+                    ? (att.projectedPaperScore ?? Math.round(att.score * 6 * 10) / 10)
+                    : null;
                   return (
                     <tr key={att.id} className="hover:bg-[#FAF9F6]">
                       <td className="py-3 pr-2">
@@ -618,19 +766,26 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                           {new Date(att.submittedAt).toLocaleDateString()}
                         </p>
                       </td>
-                    <td
-                      className={`py-3 px-2 font-mono font-semibold tabular-nums whitespace-nowrap ${
-                        att.score < 0 ? 'text-[#864427]' : 'text-[#254D34]'
-                      }`}
-                    >
-                      {att.score.toFixed(2)}/{att.maxScore}
-                    </td>
-                    <td className="py-3 px-2 font-mono text-[#23211E] tabular-nums whitespace-nowrap">
-                      {att.accuracyPct}%
-                    </td>
-                    <td className="py-3 px-2 font-mono text-[#5E5952] tabular-nums whitespace-nowrap hidden xl:table-cell">
-                      {att.correctCount}/{att.incorrectCount}/{att.unansweredCount}
-                    </td>
+                      <td
+                        className={`py-3 px-2 font-mono font-semibold tabular-nums whitespace-nowrap ${
+                          att.score < 0 ? 'text-[#864427]' : 'text-[#254D34]'
+                        }`}
+                      >
+                        <span>
+                          {att.score.toFixed(2)}/{att.maxScore}
+                        </span>
+                        {proj !== null && (
+                          <span className="block text-[10px] font-normal text-[#264962]">
+                            Proj. {proj.toFixed(1)}/100
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-2 font-mono text-[#23211E] tabular-nums whitespace-nowrap">
+                        {att.accuracyPct}%
+                      </td>
+                      <td className="py-3 px-2 font-mono text-[#5E5952] tabular-nums whitespace-nowrap hidden xl:table-cell">
+                        {att.correctCount}/{att.incorrectCount}/{att.unansweredCount}
+                      </td>
                       <td className="py-3 pl-2 text-right">
                         <button
                           type="button"
@@ -651,3 +806,4 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
     </div>
   );
 };
+

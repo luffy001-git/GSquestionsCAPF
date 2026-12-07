@@ -20,6 +20,7 @@ import type {
   NcertChapterWeakness,
   OptionKey,
   PaperOneSubjectSlug,
+  PracticeTrackSlug,
   PublicQuestion,
   QuestionAuditRecord,
   QuestionRecord,
@@ -33,7 +34,7 @@ export interface AuditLogRow {
   id: string;
   day: number;
   order: number;
-  subject: PaperOneSubjectSlug;
+  subject: PracticeTrackSlug;
   subtopic: string;
   topic: string;
   difficulty: DifficultyLevel;
@@ -107,14 +108,18 @@ export async function fetchBankSummary(): Promise<BankSummaryResponse | null> {
 }
 
 export async function fetchSessionBlueprints(
-  subject: PaperOneSubjectSlug = 'general-science'
+  subject: PracticeTrackSlug = 'general-science'
 ): Promise<DayCurriculumBlueprint[]> {
-  const remote = await fetchJsonIfAvailable<{ sessions: DayCurriculumBlueprint[] }>(
-    `/api/subjects/${subject}/sessions`
-  );
+  const url =
+    subject === 'cds-english' ? '/api/cds/english/sessions' : `/api/subjects/${subject}/sessions`;
+  const remote = await fetchJsonIfAvailable<{ sessions: DayCurriculumBlueprint[] }>(url);
   if (remote.ok) return Array.isArray(remote.data.sessions) ? remote.data.sessions : [];
   if (!remote.staticFallback) return [];
 
+  if (subject === 'cds-english') {
+    const cds = await import('../data/cds/cdsEnglishBank');
+    return cds.CDS_ENGLISH_BLUEPRINTS;
+  }
   const bank = await import('../data/questions');
   return bank.getSubjectBlueprints(subject);
 }
@@ -122,15 +127,30 @@ export async function fetchSessionBlueprints(
 export async function fetchDaySession(
   day: number,
   signal?: AbortSignal,
-  subject: PaperOneSubjectSlug = 'general-science'
+  subject: PracticeTrackSlug = 'general-science'
 ): Promise<SessionDetailResponse> {
-  const remote = await fetchJsonIfAvailable<SessionDetailResponse>(
-    `/api/subjects/${subject}/sessions/${day}`,
-    { signal }
-  );
+  const url =
+    subject === 'cds-english'
+      ? `/api/cds/english/sessions/${day}`
+      : `/api/subjects/${subject}/sessions/${day}`;
+  const remote = await fetchJsonIfAvailable<SessionDetailResponse>(url, { signal });
   if (remote.ok) return remote.data;
   if (!remote.staticFallback) {
     throw new Error(remote.error || `Unable to load Day ${day}.`);
+  }
+
+  if (subject === 'cds-english') {
+    const cds = await import('../data/cds/cdsEnglishBank');
+    const blueprint = cds.getCdsEnglishBlueprintForDay(day);
+    if (!blueprint) {
+      throw new Error(`CDS English Day ${day} was not found.`);
+    }
+    const questions = cds.getCdsEnglishQuestionsForDay(day);
+    return {
+      blueprint,
+      pendingAudit: questions.length === 0,
+      questions: questions.map(stripQuestionForClient),
+    };
   }
 
   const bank = await import('../data/questions');
@@ -219,22 +239,40 @@ export async function gradeDayQuiz(
   day: number,
   answers: Record<string, OptionKey | null>,
   authToken?: string,
-  subject: PaperOneSubjectSlug = 'general-science'
+  subject: PracticeTrackSlug = 'general-science'
 ): Promise<GradedQuizResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-  const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>('/api/quiz/grade', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ day, subject, answers }),
-  });
+  const isCds = subject === 'cds-english';
+  const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>(
+    isCds ? '/api/cds/english/grade' : '/api/quiz/grade',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(isCds ? { day, answers } : { day, subject, answers }),
+    }
+  );
   if (remote.ok) {
     if (!remote.data.result) throw new Error('Server grading returned an empty result.');
     return remote.data.result;
   }
   if (!remote.staticFallback) {
     throw new Error(remote.error || 'Server grading failed.');
+  }
+
+  if (isCds) {
+    const cds = await import('../data/cds/cdsEnglishBank');
+    const questions = cds.getCdsEnglishQuestionsForDay(day);
+    if (questions.length === 0) {
+      throw new Error(`CDS English Day ${day} is unavailable and cannot be graded yet.`);
+    }
+    return gradeSession(questions, answers, new Date().toISOString(), {
+      dayOverride: day,
+      examId: 'cds',
+      practiceSubject: 'cds-english',
+      sessionLabel: `CDS English · Day ${String(day).padStart(2, '0')}`,
+    });
   }
 
   const bank = await import('../data/questions');
@@ -254,15 +292,46 @@ export async function reviewHistoricalDayQuiz(
   day: number,
   answers: Record<string, OptionKey | null>,
   authToken?: string,
-  options?: { practiceSubject?: PaperOneSubjectSlug; questionIds?: string[] }
+  options?: { practiceSubject?: PracticeTrackSlug; questionIds?: string[] }
 ): Promise<GradedQuizResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
+  const isCds = options?.practiceSubject === 'cds-english';
+  if (isCds) {
+    const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>(
+      '/api/cds/english/review',
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ day, answers }),
+      }
+    );
+    if (remote.ok) {
+      if (!remote.data.result) throw new Error('Unable to load explanations for this attempt.');
+      return remote.data.result;
+    }
+    if (!remote.staticFallback) {
+      throw new Error(remote.error || 'Unable to load explanations for this attempt.');
+    }
+
+    const cds = await import('../data/cds/cdsEnglishBank');
+    const questions = cds.getCdsEnglishQuestionsForDay(day);
+    if (questions.length === 0) {
+      throw new Error(`No verified CDS English questions exist for Day ${day}.`);
+    }
+    return gradeSession(questions, answers, new Date().toISOString(), {
+      dayOverride: day,
+      examId: 'cds',
+      practiceSubject: 'cds-english',
+      sessionLabel: `CDS English · Day ${String(day).padStart(2, '0')}`,
+    });
+  }
+
   const payload: {
     day: number;
     answers: Record<string, OptionKey | null>;
-    practiceSubject?: PaperOneSubjectSlug;
+    practiceSubject?: PracticeTrackSlug;
     questionIds?: string[];
   } = { day, answers };
   if (options?.practiceSubject) payload.practiceSubject = options.practiceSubject;
@@ -292,7 +361,7 @@ export async function reviewHistoricalDayQuiz(
             .map((id) => questionMap.get(id))
             .filter((q): q is QuestionRecord => Boolean(q))
         : options?.practiceSubject
-        ? bank.getQuestionsForSubject(options.practiceSubject, 20)
+        ? bank.getQuestionsForSubject(options.practiceSubject as PaperOneSubjectSlug, 20)
         : Object.keys(answers)
             .map((id) => questionMap.get(id))
             .filter((q): q is QuestionRecord => Boolean(q));
@@ -308,7 +377,7 @@ export async function reviewHistoricalDayQuiz(
     });
   }
 
-  const subject = options?.practiceSubject ?? 'general-science';
+  const subject = (options?.practiceSubject ?? 'general-science') as PaperOneSubjectSlug;
   const questions = bank.getQuestionsForSubjectDay(subject, day);
   if (questions.length === 0) {
     throw new Error(`No verified questions exist for Day ${day}.`);
@@ -418,8 +487,15 @@ export async function resolveMistakesAndBookmarks(
     throw new Error(remote.error || 'Unable to load mistakes and bookmarks.');
   }
 
-  const bank = await import('../data/questions');
-  return aggregateMistakesAndBookmarks(bank.ALL_VERIFIED_QUESTIONS, compactAttempts, extras);
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  return aggregateMistakesAndBookmarks(
+    [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS],
+    compactAttempts,
+    extras
+  );
 }
 
 export async function gradeMistakesDrill(
@@ -446,8 +522,13 @@ export async function gradeMistakesDrill(
     throw new Error(remote.error || 'Unable to grade mistakes drill.');
   }
 
-  const bank = await import('../data/questions');
-  const questionMap = new Map(bank.ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  const questionMap = new Map(
+    [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS].map((q) => [q.id, q])
+  );
   const seen = new Set<string>();
   const matched: QuestionRecord[] = [];
   for (const id of questionIds) {

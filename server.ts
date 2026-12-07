@@ -12,6 +12,12 @@ import {
   getQuestionsForSubjectDay,
   getSubjectBlueprints,
 } from './src/data/questions/index';
+import {
+  CDS_ENGLISH_BLUEPRINTS,
+  CDS_ENGLISH_QUESTIONS,
+  getCdsEnglishBlueprintForDay,
+  getCdsEnglishQuestionsForDay,
+} from './src/data/cds/cdsEnglishBank';
 import { getSubjectMeta } from './src/data/subjects';
 import { gradeSession, stripQuestionForClient } from './src/lib/scoring';
 import {
@@ -21,6 +27,8 @@ import {
 import { groupWeakAreasByNcertChapter } from './src/lib/ncertMapping';
 import {
   AuditLogQuerySchema,
+  CdsGradePayloadSchema,
+  CdsReviewPayloadSchema,
   DayParamSchema,
   GradePayloadSchema,
   MistakesDrillGradePayloadSchema,
@@ -39,6 +47,11 @@ import {
   safeApiErrorHandler,
 } from './src/lib/serverSecurity';
 import type { OptionKey, QuestionRecord } from './src/types/quiz';
+
+const COMBINED_PLATFORM_QUESTIONS: QuestionRecord[] = [
+  ...ALL_VERIFIED_QUESTIONS,
+  ...CDS_ENGLISH_QUESTIONS,
+];
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -347,7 +360,7 @@ async function createServer() {
           questions = questionIds
             .map((id) => questionMap.get(id))
             .filter((q): q is QuestionRecord => Boolean(q));
-        } else if (practiceSubject) {
+        } else if (practiceSubject && practiceSubject !== 'cds-english') {
           questions = getQuestionsForSubject(practiceSubject, 20);
         } else {
           questions = Object.keys(answers)
@@ -370,6 +383,21 @@ async function createServer() {
       }
 
       const subject = practiceSubject ?? 'general-science';
+      if (subject === 'cds-english') {
+        const questions = getCdsEnglishQuestionsForDay(day);
+        if (questions.length !== 20) {
+          return res.status(404).json({ error: `CDS English Day ${day} questions are not available.` });
+        }
+        const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
+        const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+          dayOverride: day,
+          examId: 'cds',
+          practiceSubject: 'cds-english',
+          sessionLabel: `CDS English · Day ${String(day).padStart(2, '0')}`,
+        });
+        return res.json({ result: graded });
+      }
+
       const questions = getQuestionsForSubjectDay(subject, day);
       if (questions.length !== 20) {
         return res.status(404).json({ error: `Day ${day} questions are not available.` });
@@ -381,6 +409,108 @@ async function createServer() {
         dayOverride: day,
         practiceSubject: subject,
         sessionLabel: `${meta.shortName} · Day ${String(day).padStart(2, '0')}`,
+      });
+      return res.json({ result: graded });
+    }
+  );
+
+  // 5b. UPSC CDS English — All 50 Daily Curriculum Sessions
+  app.get('/api/cds/english/sessions', (_req: Request, res: Response) => {
+    return res.json({
+      examId: 'cds',
+      subject: 'cds-english',
+      totalQuestions: CDS_ENGLISH_QUESTIONS.length,
+      sessions: CDS_ENGLISH_BLUEPRINTS,
+    });
+  });
+
+  // 5c. UPSC CDS English — Specific Day Session (stripped of correctOption & explanation)
+  app.get('/api/cds/english/sessions/:day', (req: Request, res: Response) => {
+    const parsedDay = DayParamSchema.safeParse(req.params.day);
+    if (!parsedDay.success) {
+      return res.status(400).json({ error: 'Day must be an integer between 1 and 50.' });
+    }
+
+    const dayNum = parsedDay.data;
+    const blueprint = getCdsEnglishBlueprintForDay(dayNum);
+    const questions = getCdsEnglishQuestionsForDay(dayNum);
+    if (!blueprint) {
+      return res.status(404).json({ error: `CDS English Day ${dayNum} not found.` });
+    }
+
+    return res.json({
+      blueprint,
+      pendingAudit: questions.length === 0,
+      questions: questions.map(stripQuestionForClient),
+    });
+  });
+
+  // 5d. UPSC CDS English — Server-Side Grading (+0.833 / -0.277 / 0 + Projected 100-Mark Score)
+  app.post(
+    '/api/cds/english/grade',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'cds-english-grade'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+
+      const parsed = CdsGradePayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid CDS English submission payload.' });
+      }
+
+      const { day, answers } = parsed.data;
+      const questions = getCdsEnglishQuestionsForDay(day);
+      if (questions.length !== 20) {
+        return res.status(404).json({
+          error: `CDS English Day ${day} is currently unavailable and cannot be graded.`,
+        });
+      }
+
+      const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
+      const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+        dayOverride: day,
+        examId: 'cds',
+        practiceSubject: 'cds-english',
+        sessionLabel: `CDS English · Day ${String(day).padStart(2, '0')}`,
+      });
+
+      return res.json({
+        verifiedByServer: true,
+        authenticatedUid: authResult.uid,
+        result: graded,
+      });
+    }
+  );
+
+  // 5e. UPSC CDS English — Historical Attempt Review
+  app.post(
+    '/api/cds/english/review',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'cds-english-review'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+
+      const parsed = CdsReviewPayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid CDS English review request payload.' });
+      }
+
+      const { day, answers } = parsed.data;
+      const questions = getCdsEnglishQuestionsForDay(day);
+      if (questions.length !== 20) {
+        return res.status(404).json({ error: `CDS English Day ${day} questions are not available.` });
+      }
+
+      const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
+      const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+        dayOverride: day,
+        examId: 'cds',
+        practiceSubject: 'cds-english',
+        sessionLabel: `CDS English · Day ${String(day).padStart(2, '0')}`,
       });
       return res.json({ result: graded });
     }
@@ -462,7 +592,7 @@ async function createServer() {
     }
 
     const { attempts, bookmarkedIds, masteredMistakeIds, masteredAt } = parsed.data;
-    const items = aggregateMistakesAndBookmarks(ALL_VERIFIED_QUESTIONS, attempts, {
+    const items = aggregateMistakesAndBookmarks(COMBINED_PLATFORM_QUESTIONS, attempts, {
       bookmarkedIds,
       masteredMistakeIds,
       masteredAt,
@@ -487,7 +617,7 @@ async function createServer() {
       }
 
       const { questionIds, answers } = parsed.data;
-      const questionMap = new Map(ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
+      const questionMap = new Map(COMBINED_PLATFORM_QUESTIONS.map((q) => [q.id, q]));
       const seen = new Set<string>();
       const matchedQuestions: QuestionRecord[] = [];
       for (const id of questionIds) {

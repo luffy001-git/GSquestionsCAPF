@@ -44,10 +44,33 @@ export const SubjectSlugParamSchema = z.enum([
   'geography',
 ]);
 
+export const PracticeTrackParamSchema = z.enum([
+  'mental-ability',
+  'general-science',
+  'polity-economy',
+  'history',
+  'geography',
+  'cds-english',
+]);
+
 export const GradePayloadSchema = z
   .object({
     day: z.number().int().min(1).max(50),
     subject: SubjectSlugParamSchema.optional(),
+    answers: createAnswersMapSchema(25),
+  })
+  .strict();
+
+export const CdsGradePayloadSchema = z
+  .object({
+    day: z.number().int().min(1).max(50),
+    answers: createAnswersMapSchema(25),
+  })
+  .strict();
+
+export const CdsReviewPayloadSchema = z
+  .object({
+    day: z.number().int().min(1).max(50),
     answers: createAnswersMapSchema(25),
   })
   .strict();
@@ -64,7 +87,7 @@ export const ReviewPayloadSchema = z
   .object({
     day: z.number().int().min(0).max(50),
     answers: createAnswersMapSchema(25),
-    practiceSubject: SubjectSlugParamSchema.optional(),
+    practiceSubject: PracticeTrackParamSchema.optional(),
     questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).max(25).optional(),
   })
   .strict();
@@ -292,6 +315,7 @@ export function createSecurityHeadersMiddleware(isProd = false) {
 
     if (
       req.path.startsWith('/api/quiz') ||
+      req.path.startsWith('/api/cds') ||
       req.path.startsWith('/api/practice') ||
       req.path.startsWith('/api/mistakes') ||
       req.path.startsWith('/api/progress')

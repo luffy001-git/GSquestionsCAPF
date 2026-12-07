@@ -12,13 +12,13 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from './firebase';
-import { isPaperOneSubjectSlug, normalizeSubjectSlug } from '../data/subjects';
+import { isPracticeTrackSlug, normalizePracticeTrackSlug } from '../data/subjects';
 import { makeSessionKey, parseSessionKey } from '../data/subjectCurricula';
 import type {
   DailySessionDraft,
   GradedQuizResult,
   OptionKey,
-  PaperOneSubjectSlug,
+  PracticeTrackSlug,
   StoredQuizAttempt,
 } from '../types/quiz';
 
@@ -29,23 +29,23 @@ export interface LocalStudyPayload {
   attempts: StoredQuizAttempt[];
 }
 
-function extractSubjectFromDocId(docId: string, fallbackBreakdown?: unknown): PaperOneSubjectSlug {
+function extractSubjectFromDocId(docId: string, fallbackBreakdown?: unknown): PracticeTrackSlug {
   const draftMatch = docId.match(
-    /^(mental-ability|general-science|polity-economy|history|geography)-day-\d+$/
+    /^(mental-ability|general-science|polity-economy|history|geography|cds-english)-day-\d+$/
   );
-  if (draftMatch && isPaperOneSubjectSlug(draftMatch[1])) {
+  if (draftMatch && isPracticeTrackSlug(draftMatch[1])) {
     return draftMatch[1];
   }
   const attMatch = docId.match(
-    /^att-(mental-ability|general-science|polity-economy|history|geography)-d\d+/
+    /^att-(mental-ability|general-science|polity-economy|history|geography|cds-english)-d\d+/
   );
-  if (attMatch && isPaperOneSubjectSlug(attMatch[1])) {
+  if (attMatch && isPracticeTrackSlug(attMatch[1])) {
     return attMatch[1];
   }
   if (Array.isArray(fallbackBreakdown) && fallbackBreakdown.length === 1) {
     const first = fallbackBreakdown[0] as { subject?: unknown };
     if (typeof first?.subject === 'string') {
-      return normalizeSubjectSlug(first.subject);
+      return normalizePracticeTrackSlug(first.subject);
     }
   }
   return 'general-science';
@@ -65,8 +65,8 @@ export function loadLocalStudyData(): LocalStudyPayload {
         const parsedKey = parseSessionKey(key);
         if (!parsedKey) continue;
         const candidate = val as Partial<DailySessionDraft>;
-        const subject: PaperOneSubjectSlug =
-          typeof candidate.subject === 'string' && isPaperOneSubjectSlug(candidate.subject)
+        const subject: PracticeTrackSlug =
+          typeof candidate.subject === 'string' && isPracticeTrackSlug(candidate.subject)
             ? candidate.subject
             : parsedKey.subject;
         const canonicalKey = makeSessionKey(subject, parsedKey.day);
@@ -109,8 +109,8 @@ export function loadLocalStudyData(): LocalStudyPayload {
           typeof att.id === 'string'
             ? att.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120)
             : `att-d${att.day}-${cleanAttempts.length + 1}`;
-        const safePracticeSubject: PaperOneSubjectSlug =
-          typeof att.practiceSubject === 'string' && isPaperOneSubjectSlug(att.practiceSubject)
+        const safePracticeSubject: PracticeTrackSlug =
+          typeof att.practiceSubject === 'string' && isPracticeTrackSlug(att.practiceSubject)
             ? att.practiceSubject
             : extractSubjectFromDocId(safeId, att.subjectBreakdown);
         const safeSessionLabel =
@@ -119,6 +119,7 @@ export function loadLocalStudyData(): LocalStudyPayload {
           id: safeId,
           userId: typeof att.userId === 'string' ? att.userId.slice(0, 128) : 'local-learner',
           day: att.day,
+          examId: safePracticeSubject === 'cds-english' ? 'cds' : 'capf',
           practiceSubject: safePracticeSubject,
           ...(safeSessionLabel ? { sessionLabel: safeSessionLabel } : {}),
           attemptNumber:
@@ -149,7 +150,12 @@ export function loadLocalStudyData(): LocalStudyPayload {
           maxScore:
             typeof att.maxScore === 'number' && att.maxScore >= 1 && att.maxScore <= 40
               ? att.maxScore
-              : 40,
+              : safePracticeSubject === 'cds-english'
+                ? 16.67
+                : 40,
+          ...(typeof att.projectedPaperScore === 'number' && Number.isFinite(att.projectedPaperScore)
+            ? { projectedPaperScore: att.projectedPaperScore, projectedMaxScore: 100 }
+            : {}),
           accuracyPct:
             typeof att.accuracyPct === 'number' && att.accuracyPct >= 0 && att.accuracyPct <= 100
               ? att.accuracyPct
@@ -237,7 +243,7 @@ export async function persistSessionDraftToFirestore(
   uid: string,
   draft: DailySessionDraft
 ): Promise<void> {
-  const subject: PaperOneSubjectSlug = draft.subject ?? 'general-science';
+  const subject: PracticeTrackSlug = draft.subject ?? 'general-science';
   const dayId = `${subject}-day-${draft.day}`;
   const path = `users/${uid}/sessionDrafts/${dayId}`;
   const ref = doc(db, 'users', uid, 'sessionDrafts', dayId);
@@ -270,7 +276,7 @@ export async function persistSessionDraftToFirestore(
 export async function deleteSessionDraftFromFirestore(
   uid: string,
   day: number,
-  subject: PaperOneSubjectSlug = 'general-science'
+  subject: PracticeTrackSlug = 'general-science'
 ): Promise<void> {
   const dayId = `${subject}-day-${day}`;
   const path = `users/${uid}/sessionDrafts/${dayId}`;
@@ -297,7 +303,7 @@ export function buildStoredAttemptRecord(
   attemptNumber: number
 ): StoredQuizAttempt {
   const timestamp = Date.now();
-  const subject: PaperOneSubjectSlug =
+  const subject: PracticeTrackSlug =
     graded.practiceSubject ??
     graded.subjectBreakdown[0]?.subject ??
     'general-science';
@@ -306,6 +312,7 @@ export function buildStoredAttemptRecord(
     id,
     userId,
     day: graded.day,
+    examId: subject === 'cds-english' ? 'cds' : 'capf',
     practiceSubject: subject,
     ...(graded.sessionLabel ? { sessionLabel: graded.sessionLabel.slice(0, 80) } : {}),
     attemptNumber,
@@ -316,6 +323,12 @@ export function buildStoredAttemptRecord(
     unansweredCount: graded.unansweredCount,
     score: graded.score,
     maxScore: graded.maxScore,
+    ...(graded.projectedPaperScore !== undefined
+      ? {
+          projectedPaperScore: graded.projectedPaperScore,
+          projectedMaxScore: graded.projectedMaxScore ?? 100,
+        }
+      : {}),
     accuracyPct: graded.accuracyPct,
     answers: sanitizeAnswersMap(answers),
     subjectBreakdown: graded.subjectBreakdown.slice(0, 10),
@@ -413,19 +426,29 @@ export function subscribeUserFirestoreData(
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
         const subject = extractSubjectFromDocId(docSnap.id, d.subjectBreakdown);
+        const scoreVal = Number(d.score ?? 0);
+        const totalQ = Number(d.totalQuestions ?? 20);
+        const isCds = subject === 'cds-english';
         nextAttempts.push({
           id: docSnap.id,
           userId: String(d.userId ?? uid),
           day: Number(d.day ?? 1),
+          examId: isCds ? 'cds' : 'capf',
           practiceSubject: subject,
           attemptNumber: Number(d.attemptNumber ?? 1),
-          totalQuestions: Number(d.totalQuestions ?? 20),
+          totalQuestions: totalQ,
           attemptedCount: Number(d.attemptedCount ?? 0),
           correctCount: Number(d.correctCount ?? 0),
           incorrectCount: Number(d.incorrectCount ?? 0),
           unansweredCount: Number(d.unansweredCount ?? 0),
-          score: Number(d.score ?? 0),
-          maxScore: Number(d.maxScore ?? 40),
+          score: scoreVal,
+          maxScore: Number(d.maxScore ?? (isCds ? 16.67 : 40)),
+          ...(isCds && totalQ > 0
+            ? {
+                projectedPaperScore: Math.round(scoreVal * (120 / totalQ) * 100) / 100,
+                projectedMaxScore: 100,
+              }
+            : {}),
           accuracyPct: Number(d.accuracyPct ?? 0),
           answers: (d.answers ?? {}) as Record<string, OptionKey | null>,
           subjectBreakdown: Array.isArray(d.subjectBreakdown) ? d.subjectBreakdown : [],

@@ -3,10 +3,11 @@ import {
   type DifficultyLevel,
   type DailySessionDraft,
   type DayProgressSummary,
+  type ExamId,
   type GradedQuizResult,
   type NcertRef,
   type OptionKey,
-  type PaperOneSubjectSlug,
+  type PracticeTrackSlug,
   type PublicQuestion,
   type QuestionRecord,
   type QuestionReviewItem,
@@ -16,14 +17,28 @@ import {
   type TopicBreakdownEntry,
   type UserProgressMetrics,
 } from '../types/quiz';
-import { getSubjectMeta, mapDifficultyToTier, normalizeSubjectSlug } from '../data/subjects';
+import {
+  getSubjectMeta,
+  isPracticeTrackSlug,
+  mapDifficultyToTier,
+  normalizePracticeTrackSlug,
+} from '../data/subjects';
 import { resolveNcertRefForQuestion } from './ncertMapping';
+
+const ALL_PRACTICE_TRACKS: readonly PracticeTrackSlug[] = [...ALLOWED_SUBJECTS, 'cds-english'];
 
 // Verified UPSC CAPF (Assistant Commandants) Paper-I Marking Scheme:
 // 125 questions = 250 marks (+2 marks per correct answer; 1/3rd negative marking = -2/3 mark per wrong answer; 0 for unanswered)
 export const CAPF_CORRECT_MARKS = 2;
 export const CAPF_NEGATIVE_PENALTY = 2 / 3;
 export const CAPF_UNANSWERED_MARKS = 0;
+
+// Verified UPSC CDS English Marking Scheme:
+// 120 questions = 100 marks (+100/120 = +0.8333 per correct; 1/3rd negative = -100/360 = -0.2778 per wrong; 0 for unanswered)
+export const CDS_ENGLISH_CORRECT_MARKS = 100 / 120;
+export const CDS_ENGLISH_NEGATIVE_PENALTY = 100 / 360;
+export const CDS_ENGLISH_UNANSWERED_MARKS = 0;
+export const CDS_ENGLISH_PAPER_MAX_MARKS = 100;
 
 export const CAPF_MARKING_SCHEME_INFO = {
   examName: 'UPSC CAPF (AC) Paper I',
@@ -33,6 +48,17 @@ export const CAPF_MARKING_SCHEME_INFO = {
   sessionMaxMarks: 40,
   ruleSummary:
     '+2.00 marks per correct response · −0.67 (1/3rd) penalty per incorrect response · 0 for unattempted',
+};
+
+export const CDS_ENGLISH_MARKING_SCHEME_INFO = {
+  examName: 'UPSC CDS English',
+  correctMarks: Number(CDS_ENGLISH_CORRECT_MARKS.toFixed(3)),
+  negativePenalty: Number(CDS_ENGLISH_NEGATIVE_PENALTY.toFixed(3)),
+  unansweredMarks: CDS_ENGLISH_UNANSWERED_MARKS,
+  sessionMaxMarks: round2(20 * CDS_ENGLISH_CORRECT_MARKS),
+  paperMaxMarks: CDS_ENGLISH_PAPER_MAX_MARKS,
+  ruleSummary:
+    '+0.833 marks per correct response · −0.277 (1/3rd) penalty per incorrect response · 0 for unattempted',
 };
 
 export function round2(value: number): number {
@@ -51,6 +77,7 @@ export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
     id: q.id,
     day: q.day,
     order: q.order,
+    ...(q.examId ? { examId: q.examId } : {}),
     subject: q.subject,
     subtopic: q.subtopic,
     topic: q.topic,
@@ -59,8 +86,17 @@ export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
     sourceClassification: q.sourceClassification,
     sourceYear: q.sourceYear,
     pyqYear: q.pyqYear ?? q.sourceYear,
+    ...(q.examCycle !== undefined ? { examCycle: q.examCycle } : {}),
     sourceReference: q.sourceReference,
     verificationStatus: q.verificationStatus,
+    ...(q.questionFormat ? { questionFormat: q.questionFormat } : {}),
+    ...(q.highlightText ? { highlightText: q.highlightText } : {}),
+    ...(q.passageId ? { passageId: q.passageId } : {}),
+    ...(q.passageTitle ? { passageTitle: q.passageTitle } : {}),
+    ...(q.passageText ? { passageText: q.passageText } : {}),
+    ...(q.parts ? { parts: { ...q.parts } } : {}),
+    ...(q.s1 ? { s1: q.s1 } : {}),
+    ...(q.s6 ? { s6: q.s6 } : {}),
     stem: q.stem,
     options: { ...q.options },
   };
@@ -68,7 +104,8 @@ export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
 
 export interface GradeSessionOptions {
   dayOverride?: number;
-  practiceSubject?: PaperOneSubjectSlug;
+  examId?: ExamId;
+  practiceSubject?: PracticeTrackSlug;
   sessionLabel?: string;
 }
 
@@ -79,18 +116,28 @@ export function gradeSession(
   options?: GradeSessionOptions
 ): GradedQuizResult {
   const sorted = [...questions].sort((a, b) => a.order - b.order);
+  const isCdsEnglish =
+    options?.examId === 'cds' ||
+    options?.practiceSubject === 'cds-english' ||
+    sorted[0]?.subject === 'cds-english' ||
+    sorted[0]?.examId === 'cds';
+
+  const correctMarks = isCdsEnglish ? CDS_ENGLISH_CORRECT_MARKS : CAPF_CORRECT_MARKS;
+  const negativePenalty = isCdsEnglish ? CDS_ENGLISH_NEGATIVE_PENALTY : CAPF_NEGATIVE_PENALTY;
+  const unansweredMarks = isCdsEnglish ? CDS_ENGLISH_UNANSWERED_MARKS : CAPF_UNANSWERED_MARKS;
+
   let correctCount = 0;
   let incorrectCount = 0;
   let unansweredCount = 0;
 
   const subjectMap = new Map<
-    PaperOneSubjectSlug,
+    PracticeTrackSlug,
     { total: number; attempted: number; correct: number; incorrect: number; unanswered: number }
   >();
   const topicMap = new Map<
     string,
     {
-      subject: PaperOneSubjectSlug;
+      subject: PracticeTrackSlug;
       topic: string;
       attempted: number;
       correct: number;
@@ -109,15 +156,15 @@ export function gradeSession(
     const isUnanswered = selectedOption === null;
     const isCorrect = !isUnanswered && selectedOption === q.correctOption;
     const ncertRef = resolveNcertRefForQuestion(q);
-    const normalizedSubject = normalizeSubjectSlug(q.subject);
+    const normalizedSubject = normalizePracticeTrackSlug(q.subject);
 
-    let marksAwarded = CAPF_UNANSWERED_MARKS;
+    let marksAwarded = unansweredMarks;
     if (isCorrect) {
       correctCount += 1;
-      marksAwarded = CAPF_CORRECT_MARKS;
+      marksAwarded = correctMarks;
     } else if (!isUnanswered) {
       incorrectCount += 1;
-      marksAwarded = -CAPF_NEGATIVE_PENALTY;
+      marksAwarded = -negativePenalty;
     } else {
       unansweredCount += 1;
     }
@@ -158,6 +205,7 @@ export function gradeSession(
     return {
       questionId: q.id,
       order: options?.practiceSubject ? idx + 1 : q.order,
+      ...(q.examId ? { examId: q.examId } : {}),
       subject: normalizedSubject,
       subtopic: q.subtopic,
       topic: q.topic,
@@ -166,10 +214,19 @@ export function gradeSession(
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,
+      ...(q.examCycle !== undefined ? { examCycle: q.examCycle } : {}),
       sourceReference: q.sourceReference,
       verificationStatus: q.verificationStatus,
       referenceText: q.audit.referenceText,
       ncertRef,
+      ...(q.questionFormat ? { questionFormat: q.questionFormat } : {}),
+      ...(q.highlightText ? { highlightText: q.highlightText } : {}),
+      ...(q.passageId ? { passageId: q.passageId } : {}),
+      ...(q.passageTitle ? { passageTitle: q.passageTitle } : {}),
+      ...(q.passageText ? { passageText: q.passageText } : {}),
+      ...(q.parts ? { parts: { ...q.parts } } : {}),
+      ...(q.s1 ? { s1: q.s1 } : {}),
+      ...(q.s6 ? { s6: q.s6 } : {}),
       stem: q.stem,
       options: { ...q.options },
       selectedOption,
@@ -182,18 +239,16 @@ export function gradeSession(
   });
 
   const attemptedCount = correctCount + incorrectCount;
-  const rawScore = correctCount * CAPF_CORRECT_MARKS - incorrectCount * CAPF_NEGATIVE_PENALTY;
+  const rawScore = correctCount * correctMarks - incorrectCount * negativePenalty;
   const score = round2(rawScore);
-  const maxScore = sorted.length * CAPF_CORRECT_MARKS;
+  const maxScore = round2(sorted.length * correctMarks);
   const accuracyPct = attemptedCount > 0 ? round2((correctCount / attemptedCount) * 100) : 0;
 
-  const subjectBreakdown: SubjectBreakdownEntry[] = ALLOWED_SUBJECTS.filter((slug) =>
+  const subjectBreakdown: SubjectBreakdownEntry[] = ALL_PRACTICE_TRACKS.filter((slug) =>
     subjectMap.has(slug)
   ).map((subject) => {
     const stats = subjectMap.get(subject)!;
-    const netScore = round2(
-      stats.correct * CAPF_CORRECT_MARKS - stats.incorrect * CAPF_NEGATIVE_PENALTY
-    );
+    const netScore = round2(stats.correct * correctMarks - stats.incorrect * negativePenalty);
     return {
       subject,
       ...stats,
@@ -207,8 +262,14 @@ export function gradeSession(
     accuracyPct: t.attempted > 0 ? round2((t.correct / t.attempted) * 100) : 0,
   }));
 
+  const projectedPaperScore =
+    isCdsEnglish && sorted.length > 0
+      ? round2(rawScore * (120 / sorted.length))
+      : undefined;
+
   return {
     day: options?.dayOverride !== undefined ? options.dayOverride : (sorted[0]?.day ?? 1),
+    ...(isCdsEnglish ? { examId: 'cds' as const } : { examId: 'capf' as const }),
     ...(options?.practiceSubject ? { practiceSubject: options.practiceSubject } : {}),
     ...(options?.sessionLabel ? { sessionLabel: options.sessionLabel } : {}),
     totalQuestions: sorted.length,
@@ -218,13 +279,23 @@ export function gradeSession(
     unansweredCount,
     score,
     maxScore,
+    ...(projectedPaperScore !== undefined
+      ? { projectedPaperScore, projectedMaxScore: CDS_ENGLISH_PAPER_MAX_MARKS }
+      : {}),
     accuracyPct,
-    markingScheme: {
-      correctMarks: CAPF_CORRECT_MARKS,
-      negativePenalty: round2(CAPF_NEGATIVE_PENALTY),
-      unansweredMarks: CAPF_UNANSWERED_MARKS,
-      label: CAPF_MARKING_SCHEME_INFO.ruleSummary,
-    },
+    markingScheme: isCdsEnglish
+      ? {
+          correctMarks: CDS_ENGLISH_MARKING_SCHEME_INFO.correctMarks,
+          negativePenalty: CDS_ENGLISH_MARKING_SCHEME_INFO.negativePenalty,
+          unansweredMarks: CDS_ENGLISH_UNANSWERED_MARKS,
+          label: CDS_ENGLISH_MARKING_SCHEME_INFO.ruleSummary,
+        }
+      : {
+          correctMarks: CAPF_CORRECT_MARKS,
+          negativePenalty: round2(CAPF_NEGATIVE_PENALTY),
+          unansweredMarks: CAPF_UNANSWERED_MARKS,
+          label: CAPF_MARKING_SCHEME_INFO.ruleSummary,
+        },
     subjectBreakdown,
     topicBreakdown,
     reviews,
@@ -271,18 +342,18 @@ export function calculateCurrentStreak(
   return streak;
 }
 
-function resolveAttemptSubject(att: StoredQuizAttempt): PaperOneSubjectSlug {
-  if (att.practiceSubject && ALLOWED_SUBJECTS.includes(att.practiceSubject)) {
+function resolveAttemptSubject(att: StoredQuizAttempt): PracticeTrackSlug {
+  if (att.practiceSubject && isPracticeTrackSlug(att.practiceSubject)) {
     return att.practiceSubject;
   }
   const idMatch = att.id?.match(
-    /^att-(mental-ability|general-science|polity-economy|history|geography)-d\d+/
+    /^att-(mental-ability|general-science|polity-economy|history|geography|cds-english)-d\d+/
   );
-  if (idMatch && ALLOWED_SUBJECTS.includes(idMatch[1] as PaperOneSubjectSlug)) {
-    return idMatch[1] as PaperOneSubjectSlug;
+  if (idMatch && isPracticeTrackSlug(idMatch[1])) {
+    return idMatch[1];
   }
   if (att.subjectBreakdown && att.subjectBreakdown.length === 1) {
-    return normalizeSubjectSlug(String(att.subjectBreakdown[0].subject));
+    return normalizePracticeTrackSlug(String(att.subjectBreakdown[0].subject));
   }
   return 'general-science';
 }
@@ -291,9 +362,16 @@ export function computeUserProgress(
   attempts: StoredQuizAttempt[],
   drafts: Record<string | number, DailySessionDraft>,
   totalDays: number = 50,
-  nowIso: string = new Date().toISOString()
+  nowIso: string = new Date().toISOString(),
+  examId: ExamId = 'capf'
 ): UserProgressMetrics {
-  const sortedAttempts = [...attempts].sort(
+  const isCds = examId === 'cds';
+  const scopedAttempts = attempts.filter((att) => {
+    const subj = resolveAttemptSubject(att);
+    return isCds ? subj === 'cds-english' : subj !== 'cds-english';
+  });
+
+  const sortedAttempts = [...scopedAttempts].sort(
     (a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
   );
 
@@ -304,12 +382,12 @@ export function computeUserProgress(
   let totalScoreSum = 0;
 
   const subjectAgg = new Map<
-    PaperOneSubjectSlug,
+    PracticeTrackSlug,
     { total: number; attempted: number; correct: number; incorrect: number; unanswered: number }
   >();
   const topicAgg = new Map<
     string,
-    { subject: PaperOneSubjectSlug; topic: string; attempted: number; correct: number; incorrect: number }
+    { subject: PracticeTrackSlug; topic: string; attempted: number; correct: number; incorrect: number }
   >();
   const attemptsBySubjectDay = new Map<string, StoredQuizAttempt[]>();
   const studyDateKeys: string[] = [];
@@ -333,7 +411,7 @@ export function computeUserProgress(
     }
 
     for (const sb of att.subjectBreakdown ?? []) {
-      const normalizedSubject = normalizeSubjectSlug(String(sb.subject));
+      const normalizedSubject = normalizePracticeTrackSlug(String(sb.subject));
       const existing = subjectAgg.get(normalizedSubject) ?? {
         total: 0,
         attempted: 0,
@@ -350,7 +428,7 @@ export function computeUserProgress(
     }
 
     for (const tb of att.topicBreakdown ?? []) {
-      const normalizedSubject = normalizeSubjectSlug(String(tb.subject));
+      const normalizedSubject = normalizePracticeTrackSlug(String(tb.subject));
       const key = `${normalizedSubject}::${tb.topic}`;
       const existing = topicAgg.get(key) ?? {
         subject: normalizedSubject,
@@ -381,17 +459,19 @@ export function computeUserProgress(
     }
   }
 
-  const subjectDaySummaries = {} as Record<PaperOneSubjectSlug, Record<number, DayProgressSummary>>;
-  const subjectCompletedDays = {} as Record<PaperOneSubjectSlug, number>;
-  const subjectInProgressDays = {} as Record<PaperOneSubjectSlug, number>;
+  const subjectDaySummaries = {} as Record<PracticeTrackSlug, Record<number, DayProgressSummary>>;
+  const subjectCompletedDays = {} as Record<PracticeTrackSlug, number>;
+  const subjectInProgressDays = {} as Record<PracticeTrackSlug, number>;
 
   let completedDaysCount = 0;
   let inProgressDaysCount = 0;
+  const activeTracksForCounts: readonly PracticeTrackSlug[] = isCds ? ['cds-english'] : ALLOWED_SUBJECTS;
 
-  for (const subject of ALLOWED_SUBJECTS) {
+  for (const subject of ALL_PRACTICE_TRACKS) {
     const mapForSubject: Record<number, DayProgressSummary> = {};
     let subjCompleted = 0;
     let subjInProgress = 0;
+    const includeInTotals = activeTracksForCounts.includes(subject);
 
     for (let day = 1; day <= totalDays; day += 1) {
       const key = `${subject}::${day}`;
@@ -405,11 +485,11 @@ export function computeUserProgress(
       if (dayAttempts.length > 0) {
         status = 'Completed';
         subjCompleted += 1;
-        completedDaysCount += 1;
+        if (includeInTotals) completedDaysCount += 1;
       } else if (draftAnsweredCount > 0) {
         status = 'In progress';
         subjInProgress += 1;
-        inProgressDaysCount += 1;
+        if (includeInTotals) inProgressDaysCount += 1;
       }
 
       const bestScore =
@@ -435,10 +515,15 @@ export function computeUserProgress(
     subjectInProgressDays[subject] = subjInProgress;
   }
 
-  const daySummaries = subjectDaySummaries['general-science'];
+  const daySummaries = isCds
+    ? subjectDaySummaries['cds-english']
+    : subjectDaySummaries['general-science'];
 
-  // Return all 5 Paper-I subjects so analytics always present complete syllabus coverage
-  const subjectStats: SubjectBreakdownEntry[] = ALLOWED_SUBJECTS.map((subject) => {
+  const activeSubjectList: readonly PracticeTrackSlug[] = isCds ? ['cds-english'] : ALLOWED_SUBJECTS;
+  const correctMarks = isCds ? CDS_ENGLISH_CORRECT_MARKS : CAPF_CORRECT_MARKS;
+  const negativePenalty = isCds ? CDS_ENGLISH_NEGATIVE_PENALTY : CAPF_NEGATIVE_PENALTY;
+
+  const subjectStats: SubjectBreakdownEntry[] = activeSubjectList.map((subject) => {
     const agg = subjectAgg.get(subject) ?? {
       total: 0,
       attempted: 0,
@@ -446,9 +531,7 @@ export function computeUserProgress(
       incorrect: 0,
       unanswered: 0,
     };
-    const netScore = round2(
-      agg.correct * CAPF_CORRECT_MARKS - agg.incorrect * CAPF_NEGATIVE_PENALTY
-    );
+    const netScore = round2(agg.correct * correctMarks - agg.incorrect * negativePenalty);
     return {
       subject,
       ...agg,
@@ -519,8 +602,15 @@ export interface BankAuditReport {
   isClean: boolean;
 }
 
-function normalizeStem(stem: string): string {
-  return stem
+function normalizeStem(q: QuestionRecord): string {
+  const composite = [
+    q.stem,
+    q.passageId ?? '',
+    q.s1 ?? '',
+    q.parts ? `${q.parts.P} ${q.parts.Q} ${q.parts.R} ${q.parts.S}` : '',
+    q.s6 ?? '',
+  ].join(' ');
+  return composite
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, '')
     .replace(/\s+/g, ' ')
@@ -544,11 +634,11 @@ export function auditQuestionBank(questions: QuestionRecord[]): BankAuditReport 
     if (seenIds.has(q.id)) duplicateIds.push(q.id);
     seenIds.add(q.id);
 
-    const norm = normalizeStem(q.stem);
+    const norm = normalizeStem(q);
     if (seenStems.has(norm)) duplicateStems.push(q.id);
     seenStems.add(norm);
 
-    if (!ALLOWED_SUBJECTS.includes(q.subject)) {
+    if (!ALL_PRACTICE_TRACKS.includes(q.subject)) {
       invalidScopeIds.push(q.id);
     }
 
@@ -569,7 +659,9 @@ export function auditQuestionBank(questions: QuestionRecord[]): BankAuditReport 
 
     if (
       q.sourceClassification === 'Exact PYQ' &&
-      (!q.sourceYear || !q.sourceReference.toUpperCase().includes('CAPF'))
+      (!q.sourceYear ||
+        (!q.sourceReference.toUpperCase().includes('CAPF') &&
+          !q.sourceReference.toUpperCase().includes('CDS')))
     ) {
       pyqCitationIssues.push(q.id);
     }

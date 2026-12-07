@@ -2,6 +2,7 @@ import {
   PAPER_ONE_SUBJECT_SLUGS,
   type DayCurriculumBlueprint,
   type PaperOneSubjectSlug,
+  type PracticeTrackSlug,
 } from '../types/quiz';
 
 export const SUBJECT_SHORT_CODES: Record<PaperOneSubjectSlug, string> = {
@@ -12,13 +13,13 @@ export const SUBJECT_SHORT_CODES: Record<PaperOneSubjectSlug, string> = {
   geography: 'GE',
 };
 
-export function makeSessionKey(subject: PaperOneSubjectSlug, day: number): string {
+export function makeSessionKey(subject: PracticeTrackSlug, day: number): string {
   return `${subject}::${day}`;
 }
 
 export function parseSessionKey(
   key: string
-): { subject: PaperOneSubjectSlug; day: number } | null {
+): { subject: PracticeTrackSlug; day: number } | null {
   if (/^\d+$/.test(key)) {
     const day = Number(key);
     if (day >= 1 && day <= 50) {
@@ -28,13 +29,11 @@ export function parseSessionKey(
   }
   const [rawSubject, rawDay] = key.split('::');
   const day = Number(rawDay);
-  if (
-    (PAPER_ONE_SUBJECT_SLUGS as readonly string[]).includes(rawSubject) &&
-    Number.isInteger(day) &&
-    day >= 1 &&
-    day <= 50
-  ) {
-    return { subject: rawSubject as PaperOneSubjectSlug, day };
+  const isKnownTrack =
+    rawSubject === 'cds-english' ||
+    (PAPER_ONE_SUBJECT_SLUGS as readonly string[]).includes(rawSubject);
+  if (isKnownTrack && Number.isInteger(day) && day >= 1 && day <= 50) {
+    return { subject: rawSubject as PracticeTrackSlug, day };
   }
   return null;
 }

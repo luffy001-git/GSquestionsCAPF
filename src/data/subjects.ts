@@ -1,7 +1,12 @@
-import type { DifficultyLevel, DifficultyTier, PaperOneSubjectSlug } from '../types/quiz';
+import type {
+  DifficultyLevel,
+  DifficultyTier,
+  PaperOneSubjectSlug,
+  PracticeTrackSlug,
+} from '../types/quiz';
 
 export interface PaperOneSubjectConfig {
-  slug: PaperOneSubjectSlug;
+  slug: PracticeTrackSlug;
   name: string;
   shortName: string;
   description: string;
@@ -11,6 +16,28 @@ export interface PaperOneSubjectConfig {
   dotClass: string;
   activeTabClass: string;
 }
+
+export const CDS_ENGLISH_SUBJECT_CONFIG: PaperOneSubjectConfig = {
+  slug: 'cds-english',
+  name: 'CDS English',
+  shortName: 'CDS English',
+  description:
+    'Grammar, spotting errors, parts of speech, vocabulary in context, idioms, homonyms, PQRS/S1–S6 ordering, cloze, and reading comprehension.',
+  subtopics: [
+    'Spotting Errors',
+    'Sentence Improvement',
+    'Parts of Speech',
+    'Fill in the Blanks',
+    'Vocabulary in Context',
+    'Idioms & Homonyms',
+    'Ordering (PQRS & S1–S6)',
+    'Cloze & Comprehension',
+  ],
+  accentHex: '#264962',
+  badgeClass: 'bg-[#EAF2F7] text-[#264962] border-[#C9DCE8]',
+  dotClass: 'bg-[#264962]',
+  activeTabClass: 'bg-[#264962] text-white border-[#264962]',
+};
 
 export const PAPER_ONE_SUBJECTS: readonly PaperOneSubjectConfig[] = [
   {
@@ -108,19 +135,34 @@ export const PAPER_ONE_SUBJECTS: readonly PaperOneSubjectConfig[] = [
 export const PAPER_ONE_SUBJECT_MAP: Record<PaperOneSubjectSlug, PaperOneSubjectConfig> =
   PAPER_ONE_SUBJECTS.reduce(
     (acc, subject) => {
-      acc[subject.slug] = subject;
+      acc[subject.slug as PaperOneSubjectSlug] = subject;
       return acc;
     },
     {} as Record<PaperOneSubjectSlug, PaperOneSubjectConfig>
   );
 
-export function getSubjectMeta(slug: PaperOneSubjectSlug | string): PaperOneSubjectConfig {
+export function getSubjectMeta(slug: PracticeTrackSlug | string): PaperOneSubjectConfig {
+  if (slug === 'cds-english' || slug.trim().toLowerCase() === 'cds english') {
+    return CDS_ENGLISH_SUBJECT_CONFIG;
+  }
   const normalized = normalizeSubjectSlug(slug);
   return PAPER_ONE_SUBJECT_MAP[normalized];
 }
 
 export function isPaperOneSubjectSlug(value: string): value is PaperOneSubjectSlug {
   return value in PAPER_ONE_SUBJECT_MAP;
+}
+
+export function isPracticeTrackSlug(value: string): value is PracticeTrackSlug {
+  return value === 'cds-english' || value in PAPER_ONE_SUBJECT_MAP;
+}
+
+export function normalizePracticeTrackSlug(raw: string): PracticeTrackSlug {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'cds-english' || trimmed === 'cds english') {
+    return 'cds-english';
+  }
+  return normalizeSubjectSlug(raw);
 }
 
 /**

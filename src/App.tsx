@@ -51,11 +51,14 @@ import {
   subscribeUserFirestoreData,
 } from './lib/studyStore';
 import type {
+  CapfPaperId,
   DailySessionDraft,
   DayCurriculumBlueprint,
+  ExamId,
   GradedQuizResult,
   OptionKey,
   PaperOneSubjectSlug,
+  PracticeTrackSlug,
   PublicQuestion,
   StoredQuizAttempt,
   StudyExtrasState,
@@ -73,11 +76,71 @@ const MistakesBookmarksView = lazy(() =>
     default: m.MistakesBookmarksView,
   }))
 );
+const CapfPaperTwoView = lazy(() =>
+  import('./components/CapfPaperTwoView').then((m) => ({
+    default: m.CapfPaperTwoView,
+  }))
+);
 
 type AppTab = 'calendar' | 'practice' | 'progress' | 'mistakes';
 
+const ACTIVE_EXAM_STORAGE_KEY = 'knowmetry_active_exam_v1';
+const ACTIVE_CAPF_PAPER_STORAGE_KEY = 'knowmetry_active_capf_paper_v1';
 const ACTIVE_SUBJECT_STORAGE_KEY = 'knowmetry_active_subject_v1';
+const PAPER_TWO_STORAGE_PREFIX = 'knowmetry_capf_p2_v1:';
 const VALID_SUBJECT_SET = new Set<string>(PAPER_ONE_SUBJECTS.map((s) => s.slug));
+
+function clearPaperTwoStorage(ownerUid?: string | null): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (ownerUid) {
+      window.localStorage.removeItem(`${PAPER_TWO_STORAGE_PREFIX}${ownerUid}`);
+    }
+    window.localStorage.removeItem(`${PAPER_TWO_STORAGE_PREFIX}guest`);
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+function loadStoredActiveExam(): ExamId {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'capf';
+    const raw = window.localStorage.getItem(ACTIVE_EXAM_STORAGE_KEY);
+    if (raw === 'capf' || raw === 'cds') return raw;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return 'capf';
+}
+
+function saveStoredActiveExam(exam: ExamId): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(ACTIVE_EXAM_STORAGE_KEY, exam);
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+function loadStoredCapfPaper(): CapfPaperId {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return 'paper-1';
+    const raw = window.localStorage.getItem(ACTIVE_CAPF_PAPER_STORAGE_KEY);
+    if (raw === 'paper-1' || raw === 'paper-2') return raw;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return 'paper-1';
+}
+
+function saveStoredCapfPaper(paper: CapfPaperId): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(ACTIVE_CAPF_PAPER_STORAGE_KEY, paper);
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
 
 function loadStoredActiveSubject(): PaperOneSubjectSlug {
   try {
@@ -103,10 +166,17 @@ function saveStoredActiveSubject(subject: PaperOneSubjectSlug): void {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('calendar');
+  const [activeExam, setActiveExam] = useState<ExamId>(() => loadStoredActiveExam());
+  const [activeCapfPaper, setActiveCapfPaper] = useState<CapfPaperId>(() =>
+    loadStoredCapfPaper()
+  );
   const [activeSubject, setActiveSubject] = useState<PaperOneSubjectSlug>(() =>
     loadStoredActiveSubject()
   );
   const [activeDay, setActiveDay] = useState<number>(1);
+
+  const effectiveTrack: PracticeTrackSlug =
+    activeExam === 'cds' ? 'cds-english' : activeSubject;
 
   // Auth & session isolation state
   const [user, setUser] = useState<User | null>(null);
@@ -173,16 +243,37 @@ export default function App() {
     []
   );
 
+  const handleSelectExam = useCallback((nextExam: ExamId) => {
+    setActiveExam(nextExam);
+    saveStoredActiveExam(nextExam);
+    setPendingReviewAttempt(null);
+    setPendingMistakesChapter(null);
+    setMistakesDrillActive(false);
+    setSessionQuestions([]);
+    setSessionError(null);
+    setActiveDay(1);
+    setActiveTab((prev) => (prev === 'practice' ? 'calendar' : prev));
+  }, []);
+
+  const handleSelectCapfPaper = useCallback((nextPaper: CapfPaperId) => {
+    setActiveCapfPaper(nextPaper);
+    saveStoredCapfPaper(nextPaper);
+    setPendingReviewAttempt(null);
+    if (nextPaper === 'paper-2') {
+      setActiveTab('calendar');
+    }
+  }, []);
+
   const handleSelectSubject = useCallback((subject: PaperOneSubjectSlug) => {
     setActiveSubject(subject);
     saveStoredActiveSubject(subject);
   }, []);
 
-  // 1. Load 50-day syllabus blueprints for the active subject
+  // 1. Load 50-day syllabus blueprints for the active exam/subject track
   useEffect(() => {
     let active = true;
     setBlueprintsLoading(true);
-    fetchSessionBlueprints(activeSubject)
+    fetchSessionBlueprints(effectiveTrack)
       .then((sessionsData) => {
         if (!active) return;
         if (sessionsData.length > 0) {
@@ -199,7 +290,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [activeSubject]);
+  }, [effectiveTrack]);
 
   // 2. Listen to Firebase Auth state & sync Firestore study records
   useEffect(() => {
@@ -231,6 +322,7 @@ export default function App() {
 
       if (prevUid && shouldResetActiveWorkspace(prevUid, nextUid)) {
         clearStudyExtras(prevUid);
+        clearPaperTwoStorage(prevUid);
       }
 
       activeUidRef.current = nextUid;
@@ -369,16 +461,19 @@ export default function App() {
     };
   }, [resetWorkspaceState]);
 
-  // 3. Load active (subject, day) stripped questions whenever Practice view changes
+  const isCapfPaperTwoActive = activeExam === 'capf' && activeCapfPaper === 'paper-2';
+
+  // 3. Load active (track, day) stripped questions whenever Objective Practice view changes
   useEffect(() => {
     if (activeTab !== 'practice') return;
+    if (isCapfPaperTwoActive) return;
     if (activeDay < 1 || activeDay > 50) return;
 
     const controller = new AbortController();
     setSessionLoading(true);
     setSessionError(null);
 
-    fetchDaySession(activeDay, controller.signal, activeSubject)
+    fetchDaySession(activeDay, controller.signal, effectiveTrack)
       .then((data) => {
         if (data.pendingAudit || !Array.isArray(data.questions) || data.questions.length === 0) {
           setSessionQuestions([]);
@@ -397,12 +492,12 @@ export default function App() {
       });
 
     return () => controller.abort();
-  }, [activeTab, activeSubject, activeDay]);
+  }, [activeTab, effectiveTrack, activeDay, isCapfPaperTwoActive]);
 
-  // Real-time progress calculation strictly from stored attempts & drafts
+  // Real-time progress calculation strictly scoped to the active exam
   const progress = useMemo(
-    () => computeUserProgress(attempts, drafts, 50),
-    [attempts, drafts]
+    () => computeUserProgress(attempts, drafts, 50, undefined, activeExam),
+    [attempts, drafts, activeExam]
   );
 
   const activeBlueprint = useMemo(
@@ -415,31 +510,37 @@ export default function App() {
       attempts.filter(
         (a) =>
           a.day === activeDay &&
-          (a.practiceSubject ?? 'general-science') === activeSubject
+          (a.practiceSubject ?? 'general-science') === effectiveTrack
       ),
-    [attempts, activeDay, activeSubject]
+    [attempts, activeDay, effectiveTrack]
   );
 
   const activeDraft = useMemo(
-    () => drafts[makeSessionKey(activeSubject, activeDay)] ?? null,
-    [drafts, activeSubject, activeDay]
+    () => drafts[makeSessionKey(effectiveTrack, activeDay)] ?? null,
+    [drafts, effectiveTrack, activeDay]
   );
 
-  const handleOpenDay = useCallback(
-    (subject: PaperOneSubjectSlug, day: number) => {
-      setPendingReviewAttempt(null);
-      setActiveSubject(subject);
-      saveStoredActiveSubject(subject);
-      setActiveDay(day);
-      setActiveTab('practice');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    },
-    []
-  );
+  const handleOpenDay = useCallback((track: PracticeTrackSlug, day: number) => {
+    setPendingReviewAttempt(null);
+    if (track === 'cds-english') {
+      setActiveExam('cds');
+      saveStoredActiveExam('cds');
+    } else {
+      setActiveExam('capf');
+      saveStoredActiveExam('capf');
+      setActiveCapfPaper('paper-1');
+      saveStoredCapfPaper('paper-1');
+      setActiveSubject(track);
+      saveStoredActiveSubject(track);
+    }
+    setActiveDay(day);
+    setActiveTab('practice');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
 
   const handleSaveDraft = useCallback(
     (
-      subject: PaperOneSubjectSlug,
+      track: PracticeTrackSlug,
       day: number,
       answers: Record<string, OptionKey | null>,
       currentIndex: number
@@ -460,7 +561,7 @@ export default function App() {
       }
 
       const nowIso = new Date().toISOString();
-      const key = makeSessionKey(subject, day);
+      const key = makeSessionKey(track, day);
       setDrafts((prev) => {
         if (
           !isSessionWriteAllowed({
@@ -476,7 +577,7 @@ export default function App() {
         const existing = prev[key];
         const nextDraft: DailySessionDraft = {
           day,
-          subject,
+          subject: track,
           answers,
           currentIndex,
           startedAt: existing?.startedAt ?? nowIso,
@@ -500,7 +601,7 @@ export default function App() {
 
   const handleSubmitQuiz = useCallback(
     async (
-      subject: PaperOneSubjectSlug,
+      track: PracticeTrackSlug,
       day: number,
       answers: Record<string, OptionKey | null>
     ): Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }> => {
@@ -521,7 +622,7 @@ export default function App() {
       const idToken = user ? await user.getIdToken() : undefined;
       const ownerUid = expectedUid ?? 'local-learner';
 
-      const graded = await gradeDayQuiz(day, answers, idToken, subject);
+      const graded = await gradeDayQuiz(day, answers, idToken, track);
       if (
         !isSessionWriteAllowed({
           signingOut: signingOutRef.current,
@@ -535,15 +636,15 @@ export default function App() {
       }
 
       const priorForSubjectDay = attempts.filter(
-        (a) => a.day === day && (a.practiceSubject ?? 'general-science') === subject
+        (a) => a.day === day && (a.practiceSubject ?? 'general-science') === track
       ).length;
       const attemptNumber = priorForSubjectDay + 1;
       const storedAttempt = buildStoredAttemptRecord(ownerUid, graded, answers, attemptNumber);
-      const key = makeSessionKey(subject, day);
+      const key = makeSessionKey(track, day);
 
       if (user && expectedUid) {
         await persistQuizAttemptToFirestore(expectedUid, storedAttempt);
-        void deleteSessionDraftFromFirestore(expectedUid, day, subject).catch(() => {});
+        void deleteSessionDraftFromFirestore(expectedUid, day, track).catch(() => {});
       } else {
         const nextAttempts = [...attempts, storedAttempt];
         const nextDrafts = { ...drafts };
@@ -695,6 +796,9 @@ export default function App() {
     }
     if (departingUid) {
       clearStudyExtras(departingUid);
+      clearPaperTwoStorage(departingUid);
+    } else {
+      clearPaperTwoStorage(null);
     }
     activeUidRef.current = null;
     setUser(null);
@@ -741,8 +845,11 @@ export default function App() {
     },
   ];
 
-  // Hide global mobile bottom tab bar during active practice or mistakes drill so the session thumb bar owns the bottom 58px
-  const showMobileBottomNav = activeTab !== 'practice' && !mistakesDrillActive;
+  // Hide global mobile bottom tab bar during active objective practice or mistakes drill so the session thumb bar owns the bottom 58px
+  const isInActiveObjectiveQuiz = activeTab === 'practice' && !isCapfPaperTwoActive;
+  const showMobileBottomNav = !isInActiveObjectiveQuiz && !mistakesDrillActive;
+  const showWorkspaceSwitcher = !isInActiveObjectiveQuiz && !mistakesDrillActive;
+  const workspaceScopeKey = buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch);
 
   return (
     <div className="min-h-screen bg-[#FAF9F6] text-[#23211E] flex flex-col">
@@ -829,14 +936,14 @@ export default function App() {
 
       {/* Main Content Container */}
       <main
-        className={`flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 ${
+        className={`flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-5 ${
           showMobileBottomNav ? 'pb-20 md:pb-8' : 'pb-6'
         }`}
       >
         {/* Subtle Cloud Sync / Auth Notice */}
         {(authError || syncNotice) && (
           <div
-            className={`mb-5 rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
+            className={`mb-4 rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
               authError
                 ? 'bg-[#F9EFE8] border-[#E7CFC0] text-[#864427]'
                 : 'bg-[#EBF2EC] border-[#C8DACB] text-[#254D34]'
@@ -856,93 +963,206 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'calendar' && (
-          <CalendarView
-            key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
-            activeSubject={activeSubject}
-            onSelectSubject={handleSelectSubject}
-            blueprints={blueprints}
-            loading={blueprintsLoading}
-            progress={progress}
-            onOpenDay={handleOpenDay}
-          />
+        {/* Calm Editorial Exam & Paper Workspace Switcher (outside header; hidden during active quizzes) */}
+        {showWorkspaceSwitcher && (
+          <div className="mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b border-[#E6E2DA]">
+            {/* Primary Exam Selector: CAPF (AC) vs CDS · English */}
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA]"
+              role="tablist"
+              aria-label="Select UPSC Exam"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeExam === 'capf'}
+                onClick={() => handleSelectExam('capf')}
+                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  activeExam === 'capf'
+                    ? 'bg-[#23211E] text-white shadow-xs'
+                    : 'text-[#5E5952] hover:text-[#23211E]'
+                }`}
+              >
+                CAPF (AC)
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeExam === 'cds'}
+                onClick={() => handleSelectExam('cds')}
+                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  activeExam === 'cds'
+                    ? 'bg-[#264962] text-white shadow-xs'
+                    : 'text-[#5E5952] hover:text-[#23211E]'
+                }`}
+              >
+                CDS · English
+              </button>
+            </div>
+
+            {/* Secondary CAPF Paper Switcher (Paper I Objective vs Paper II Descriptive) */}
+            {activeExam === 'capf' && (activeTab === 'calendar' || activeTab === 'practice') ? (
+              <div
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-[#E6E2DA]"
+                role="tablist"
+                aria-label="Select CAPF Paper"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeCapfPaper === 'paper-1'}
+                  onClick={() => handleSelectCapfPaper('paper-1')}
+                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    activeCapfPaper === 'paper-1'
+                      ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
+                      : 'text-[#5E5952] hover:text-[#23211E]'
+                  }`}
+                >
+                  Paper I · Objective
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeCapfPaper === 'paper-2'}
+                  onClick={() => handleSelectCapfPaper('paper-2')}
+                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    activeCapfPaper === 'paper-2'
+                      ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
+                      : 'text-[#5E5952] hover:text-[#23211E]'
+                  }`}
+                >
+                  Paper II · Descriptive
+                </button>
+              </div>
+            ) : activeExam === 'cds' ? (
+              <p className="text-xs font-mono text-[#5E5952] tabular-nums hidden sm:block">
+                CDS English · 50 Days × 20 Qs · +0.833 / −0.277
+              </p>
+            ) : null}
+          </div>
         )}
 
-        <Suspense
-          fallback={
-            <div className="py-16 text-center text-sm text-[#5E5952]">Loading study workspace…</div>
-          }
-        >
-          {activeTab === 'practice' && (
-            <QuizSessionView
-              key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
-              subject={activeSubject}
-              day={activeDay}
-              blueprint={activeBlueprint}
-              questions={sessionQuestions}
-              loading={sessionLoading}
-              error={sessionError}
-              draft={activeDraft}
-              dayAttempts={activeDayAttempts}
-              initialReviewAttempt={pendingReviewAttempt}
-              onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
-              onSaveDraft={handleSaveDraft}
-              onSubmitQuiz={handleSubmitQuiz}
-              onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
-              onBackToCalendar={() => {
-                setPendingReviewAttempt(null);
-                setActiveTab('calendar');
-              }}
-              onOpenProgress={() => {
-                setPendingReviewAttempt(null);
-                setActiveTab('progress');
-              }}
-              bookmarkedIds={studyExtras.bookmarkedIds}
-              onToggleBookmark={handleToggleBookmark}
+        {/* CAPF Paper II Descriptive Studio (when CAPF + Paper II selected on Calendar or Practice) */}
+        {(activeTab === 'calendar' || activeTab === 'practice') && isCapfPaperTwoActive ? (
+          <Suspense
+            fallback={
+              <div className="py-16 text-center text-sm text-[#5E5952]">
+                Loading CAPF Paper-II Descriptive Studio…
+              </div>
+            }
+          >
+            <CapfPaperTwoView
+              key={`p2-${workspaceScopeKey}`}
+              ownerUid={user?.uid ?? 'guest'}
             />
-          )}
+          </Suspense>
+        ) : (
+          <>
+            {activeTab === 'calendar' && (
+              <CalendarView
+                key={`${activeExam}-${workspaceScopeKey}`}
+                activeExam={activeExam}
+                activeSubject={effectiveTrack}
+                onSelectSubject={handleSelectSubject}
+                blueprints={blueprints}
+                loading={blueprintsLoading}
+                progress={progress}
+                onOpenDay={handleOpenDay}
+              />
+            )}
 
-          {activeTab === 'progress' && (
-            <ProgressDashboard
-              key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
-              activeSubject={activeSubject}
-              progress={progress}
-              attempts={attempts}
-              onOpenDay={handleOpenDay}
-              onReviewAttempt={(att) => {
-                const targetSubject = att.practiceSubject ?? 'general-science';
-                setPendingReviewAttempt(att);
-                setActiveSubject(targetSubject);
-                saveStoredActiveSubject(targetSubject);
-                setActiveDay(att.day);
-                setActiveTab('practice');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              onOpenMistakesForChapter={(chapterLabel) => {
-                setPendingMistakesChapter(chapterLabel);
-                setActiveTab('mistakes');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-            />
-          )}
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-sm text-[#5E5952]">
+                  Loading study workspace…
+                </div>
+              }
+            >
+              {activeTab === 'practice' && (
+                <QuizSessionView
+                  key={`${effectiveTrack}-${workspaceScopeKey}`}
+                  subject={effectiveTrack}
+                  day={activeDay}
+                  blueprint={activeBlueprint}
+                  questions={sessionQuestions}
+                  loading={sessionLoading}
+                  error={sessionError}
+                  draft={activeDraft}
+                  dayAttempts={activeDayAttempts}
+                  initialReviewAttempt={pendingReviewAttempt}
+                  onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
+                  onSaveDraft={handleSaveDraft}
+                  onSubmitQuiz={handleSubmitQuiz}
+                  onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
+                  onBackToCalendar={() => {
+                    setPendingReviewAttempt(null);
+                    setActiveTab('calendar');
+                  }}
+                  onOpenProgress={() => {
+                    setPendingReviewAttempt(null);
+                    setActiveTab('progress');
+                  }}
+                  bookmarkedIds={studyExtras.bookmarkedIds}
+                  onToggleBookmark={handleToggleBookmark}
+                />
+              )}
 
-          {activeTab === 'mistakes' && (
-            <MistakesBookmarksView
-              key={buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch)}
-              activeSubject={activeSubject}
-              attempts={attempts}
-              extras={studyExtras}
-              getAuthToken={getOptionalAuthToken}
-              onToggleBookmark={handleToggleBookmark}
-              onToggleMastered={handleToggleMastered}
-              onApplyDrillMastery={handleApplyDrillMastery}
-              onOpenDay={handleOpenDay}
-              onDrillModeChange={setMistakesDrillActive}
-              initialNcertChapter={pendingMistakesChapter ?? undefined}
-              onConsumeInitialNcertChapter={() => setPendingMistakesChapter(null)}
-            />
-          )}
-        </Suspense>
+              {activeTab === 'progress' && (
+                <ProgressDashboard
+                  key={`${activeExam}-${workspaceScopeKey}`}
+                  activeExam={activeExam}
+                  activeSubject={effectiveTrack}
+                  progress={progress}
+                  attempts={attempts}
+                  onOpenDay={handleOpenDay}
+                  onReviewAttempt={(att) => {
+                    const targetSubject: PracticeTrackSlug =
+                      att.practiceSubject ??
+                      (att.examId === 'cds' ? 'cds-english' : 'general-science');
+                    setPendingReviewAttempt(att);
+                    if (targetSubject === 'cds-english') {
+                      setActiveExam('cds');
+                      saveStoredActiveExam('cds');
+                    } else {
+                      setActiveExam('capf');
+                      saveStoredActiveExam('capf');
+                      setActiveCapfPaper('paper-1');
+                      saveStoredCapfPaper('paper-1');
+                      setActiveSubject(targetSubject);
+                      saveStoredActiveSubject(targetSubject);
+                    }
+                    setActiveDay(att.day);
+                    setActiveTab('practice');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onOpenMistakesForChapter={(chapterLabel) => {
+                    setPendingMistakesChapter(chapterLabel);
+                    setActiveTab('mistakes');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                />
+              )}
+
+              {activeTab === 'mistakes' && (
+                <MistakesBookmarksView
+                  key={`${activeExam}-${workspaceScopeKey}`}
+                  activeExam={activeExam}
+                  activeSubject={effectiveTrack}
+                  attempts={attempts}
+                  extras={studyExtras}
+                  getAuthToken={getOptionalAuthToken}
+                  onToggleBookmark={handleToggleBookmark}
+                  onToggleMastered={handleToggleMastered}
+                  onApplyDrillMastery={handleApplyDrillMastery}
+                  onOpenDay={handleOpenDay}
+                  onDrillModeChange={setMistakesDrillActive}
+                  initialNcertChapter={pendingMistakesChapter ?? undefined}
+                  onConsumeInitialNcertChapter={() => setPendingMistakesChapter(null)}
+                />
+              )}
+            </Suspense>
+          </>
+        )}
       </main>
 
       {/* Quiet Academic Footer (Desktop) */}
@@ -958,12 +1178,21 @@ export default function App() {
             />
             <p>
               <span className="font-bold text-[#23211E] mr-1.5">ӄռօաʍɛȶʀʏ</span>
-              © {new Date().getFullYear()} · UPSC CAPF (AC) Paper I — Fifty-Day PYQ Challenge
+              © {new Date().getFullYear()} ·{' '}
+              {activeExam === 'cds'
+                ? 'UPSC CDS (English) — Fifty-Day PYQ Challenge'
+                : isCapfPaperTwoActive
+                  ? 'UPSC CAPF (AC) Paper II — Descriptive Practice Studio'
+                  : 'UPSC CAPF (AC) Paper I — Fifty-Day PYQ Challenge'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <span className="font-mono tabular-nums">
-              Paper-I Marking: +2.00 correct · −0.67 incorrect · 0 unattempted
+              {activeExam === 'cds'
+                ? 'CDS English Marking: +0.833 correct · −0.277 incorrect · 0 unattempted'
+                : isCapfPaperTwoActive
+                  ? 'CAPF Paper-II: 200 Marks · 3 Hours · Essay, Arguments, Report, Precis, Comprehension & Grammar'
+                  : 'CAPF Paper-I Marking: +2.00 correct · −0.67 incorrect · 0 unattempted'}
             </span>
           </div>
         </div>
@@ -998,3 +1227,4 @@ export default function App() {
     </div>
   );
 }
+
