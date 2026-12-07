@@ -6,6 +6,7 @@ import type {
 } from '../../types/quiz';
 import { mapDifficultyToTier } from '../subjects';
 import { SUBJECT_DAY_PLANS, SUBJECT_SHORT_CODES } from '../subjectCurricula';
+import { pickUnbiasedQuad } from '../../lib/optionShuffler';
 import type { SyllabusFact } from './types';
 
 const AUDIT_DATE = '2026-12-06';
@@ -360,10 +361,18 @@ export function compileSubjectQuestionBank(params: {
     order: number,
     pool: SyllabusFact[],
     rng: () => number,
-    attemptSalt: number
+    attemptSalt: number,
+    preferredPattern?: number,
+    forbiddenPattern?: number
   ): QuestionRecord | null {
-    // Balanced truth-table patterns across A/B/C/D
-    const truthPattern = (day * 7 + order * 3 + attemptSalt) % 4;
+    // Unbiased truth-table pattern across A/B/C/D (eliminates repeating DCBADCB cycles & streaks)
+    let truthPattern =
+      preferredPattern !== undefined && attemptSalt === 0
+        ? preferredPattern
+        : pickUnbiasedQuad(`${subject}::d${day}::q${order}::s${attemptSalt}::two-stmt`);
+    if (forbiddenPattern !== undefined && truthPattern === forbiddenPattern) {
+      truthPattern = (truthPattern + 1 + (pickUnbiasedQuad(`${subject}::d${day}::q${order}::bump`) % 3)) % 4;
+    }
     const s1True = truthPattern === 0 || truthPattern === 2;
     const s2True = truthPattern === 1 || truthPattern === 2;
     const correctOption: OptionKey =
@@ -416,7 +425,8 @@ export function compileSubjectQuestionBank(params: {
     order: number,
     pool: SyllabusFact[],
     rng: () => number,
-    attemptSalt: number
+    attemptSalt: number,
+    forbiddenPattern?: number
   ): QuestionRecord | null {
     const mode = (day + order + attemptSalt) % 3;
 
@@ -532,7 +542,12 @@ export function compileSubjectQuestionBank(params: {
       if (peers.length < 3) continue;
       const [f2, f3, swapF] = peers;
 
-      const pairPattern = (day + order + attemptSalt) % 4;
+      let pairPattern = pickUnbiasedQuad(
+        `${subject}::d${day}::q${order}::s${attemptSalt}::three-pair`
+      );
+      if (forbiddenPattern !== undefined && pairPattern === forbiddenPattern) {
+        pairPattern = (pairPattern + 1 + (pickUnbiasedQuad(`${subject}::d${day}::q${order}::pbump`) % 3)) % 4;
+      }
       // 0 => 1 & 2 correct (3 wrong); 1 => 2 & 3 correct (1 wrong); 2 => 1 & 3 correct (2 wrong); 3 => all 3 correct
       const p1Correct = pairPattern !== 1;
       const p2Correct = pairPattern !== 2;
@@ -587,12 +602,22 @@ export function compileSubjectQuestionBank(params: {
     order: number,
     pool: SyllabusFact[],
     rng: () => number,
-    attemptSalt: number
+    attemptSalt: number,
+    preferredPattern?: number,
+    forbiddenPattern?: number
   ): QuestionRecord | null {
-    const useAssertionReason = (day + order + attemptSalt) % 2 === 0 && factsWithReason.length > 0;
+    const useAssertionReason =
+      pickUnbiasedQuad(`${subject}::d${day}::q${order}::s${attemptSalt}::ar-toggle`) < 2 &&
+      factsWithReason.length > 0;
 
     if (useAssertionReason) {
-      const arPattern = (day * 5 + order + attemptSalt) % 4;
+      let arPattern =
+        preferredPattern !== undefined && attemptSalt === 0
+          ? preferredPattern
+          : pickUnbiasedQuad(`${subject}::d${day}::q${order}::s${attemptSalt}::ar-pattern`);
+      if (forbiddenPattern !== undefined && arPattern === forbiddenPattern) {
+        arPattern = (arPattern + 1 + (pickUnbiasedQuad(`${subject}::d${day}::q${order}::arbump`) % 3)) % 4;
+      }
       // 0: Both A & R true and R explains A (A)
       // 1: Both A & R true, R does NOT explain A (B)
       // 2: A true, R false (C)
@@ -658,7 +683,13 @@ export function compileSubjectQuestionBank(params: {
     }
 
     // Authentic UPSC 3-Statement Analytical Elimination MCQ
-    const triplePattern = (day * 3 + order * 5 + attemptSalt) % 4;
+    let triplePattern =
+      preferredPattern !== undefined && attemptSalt === 0
+        ? preferredPattern
+        : pickUnbiasedQuad(`${subject}::d${day}::q${order}::s${attemptSalt}::three-stmt`);
+    if (forbiddenPattern !== undefined && triplePattern === forbiddenPattern) {
+      triplePattern = (triplePattern + 1 + (pickUnbiasedQuad(`${subject}::d${day}::q${order}::tbump`) % 3)) % 4;
+    }
     // 0: 1 & 2 only (T,T,F)
     // 1: 2 & 3 only (F,T,T)
     // 2: 1 & 3 only (T,F,T)
@@ -714,9 +745,32 @@ export function compileSubjectQuestionBank(params: {
     const rng = createRng(`${subject}::day-${day}`);
     const anchorPool = getDayAnchorFacts(day, rng);
     const dayUsedEntities = new Set<string>();
+    // Pre-shuffle an unbiased, streak-free truth-table sequence for the Standard block (Q6–Q12)
+    const stdPatterns = (() => {
+      const base = [0, 1, 2, 3, 0, 1, 2, 3];
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const perm = deterministicShuffle(base, rng).slice(0, 7);
+        let hasTriple = false;
+        for (let k = 2; k < perm.length; k += 1) {
+          if (perm[k] === perm[k - 1] && perm[k] === perm[k - 2]) {
+            hasTriple = true;
+            break;
+          }
+        }
+        if (!hasTriple) return perm;
+      }
+      return deterministicShuffle(base, rng).slice(0, 7);
+    })();
+    // Distinct truth-table targets for the Challenging block (Q18–Q20) so 3 canonical Qs never form AAA/BBB
+    const chalPatterns = deterministicShuffle([0, 1, 2, 3], rng).slice(0, 3);
+    const dayBuiltKeys: OptionKey[] = [];
 
     for (let order = 1; order <= 20; order += 1) {
       const diff = difficultyForOrder(order);
+      const prev1 = dayBuiltKeys[dayBuiltKeys.length - 1];
+      const prev2 = dayBuiltKeys[dayBuiltKeys.length - 2];
+      const forbiddenPattern =
+        prev1 && prev2 && prev1 === prev2 ? OPTION_KEYS.indexOf(prev1) : undefined;
 
       // Slot genuine hand-crafted CAPF PYQs early in the track (spread across days)
       const pyqBucket = pyqsByDifficulty[diff];
@@ -731,13 +785,15 @@ export function compileSubjectQuestionBank(params: {
         const norm = normalizeStem(pyq.stem);
         if (!usedStems.has(norm)) {
           usedStems.add(norm);
-          results.push({
+          const slotted = {
             ...pyq,
             id: `CAPF-${code}-D${String(day).padStart(2, '0')}-Q${String(order).padStart(2, '0')}`,
             day,
             order,
             subject,
-          });
+          };
+          results.push(slotted);
+          dayBuiltKeys.push(slotted.correctOption);
           continue;
         }
       }
@@ -749,21 +805,39 @@ export function compileSubjectQuestionBank(params: {
       ];
 
       let built: QuestionRecord | null = null;
+      const preferredStd = diff === 'Standard' ? stdPatterns[order - 6] : undefined;
+      const preferredChal = diff === 'Challenging' ? chalPatterns[order - 18] : undefined;
       for (let salt = 0; salt < 25 && !built; salt += 1) {
         if (diff === 'Basic') {
           built =
             tryBuildBasic(day, order, freshFirstPool, rng, salt) ??
-            tryBuildTwoStatement(day, order, freshFirstPool, rng, salt + 100);
+            tryBuildTwoStatement(day, order, freshFirstPool, rng, salt + 100, undefined, forbiddenPattern);
         } else if (diff === 'Standard') {
-          built = tryBuildTwoStatement(day, order, freshFirstPool, rng, salt);
+          built = tryBuildTwoStatement(
+            day,
+            order,
+            freshFirstPool,
+            rng,
+            salt,
+            preferredStd,
+            forbiddenPattern
+          );
         } else if (diff === 'Advanced') {
           built =
-            tryBuildAdvanced(day, order, freshFirstPool, rng, salt) ??
-            tryBuildTwoStatement(day, order, freshFirstPool, rng, salt + 200);
+            tryBuildAdvanced(day, order, freshFirstPool, rng, salt, forbiddenPattern) ??
+            tryBuildTwoStatement(day, order, freshFirstPool, rng, salt + 200, undefined, forbiddenPattern);
         } else {
           built =
-            tryBuildChallenging(day, order, freshFirstPool, rng, salt) ??
-            tryBuildTwoStatement(day, order, freshFirstPool, rng, salt + 300);
+            tryBuildChallenging(
+              day,
+              order,
+              freshFirstPool,
+              rng,
+              salt,
+              preferredChal,
+              forbiddenPattern
+            ) ??
+            tryBuildTwoStatement(day, order, freshFirstPool, rng, salt + 300, undefined, forbiddenPattern);
         }
       }
 
@@ -778,6 +852,7 @@ export function compileSubjectQuestionBank(params: {
       if (matched) dayUsedEntities.add(matched.id);
 
       results.push(built);
+      dayBuiltKeys.push(built.correctOption);
     }
   }
 

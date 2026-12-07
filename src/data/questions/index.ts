@@ -13,6 +13,7 @@ import {
   buildSourceCounts,
 } from '../../lib/scoring';
 import { resolveNcertRefForQuestion } from '../../lib/ncertMapping';
+import { shuffleEntireQuestionBank } from '../../lib/optionShuffler';
 import { mapDifficultyToTier } from '../subjects';
 import { buildSubjectBlueprints, makeSessionKey } from '../subjectCurricula';
 import { compileMentalAbilityBank } from '../bank/mentalAbilityEngine';
@@ -128,13 +129,13 @@ const GEOGRAPHY_QUESTIONS: QuestionRecord[] = compileSubjectQuestionBank({
   endDay: 50,
 });
 
-export const ALL_VERIFIED_QUESTIONS: QuestionRecord[] = [
+export const ALL_VERIFIED_QUESTIONS: QuestionRecord[] = shuffleEntireQuestionBank([
   ...MENTAL_ABILITY_QUESTIONS,
   ...GENERAL_SCIENCE_QUESTIONS,
   ...POLITY_ECONOMY_QUESTIONS,
   ...HISTORY_QUESTIONS,
   ...GEOGRAPHY_QUESTIONS,
-];
+]);
 
 const QUESTIONS_BY_SUBJECT_DAY = new Map<string, QuestionRecord[]>();
 const QUESTIONS_BY_SUBJECT = new Map<PaperOneSubjectSlug, QuestionRecord[]>();

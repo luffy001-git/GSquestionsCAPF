@@ -21,6 +21,7 @@ import { PAPER_ONE_SUBJECTS } from '../data/subjects';
 import { gradeMistakesDrill, resolveMistakesAndBookmarks } from '../lib/apiClient';
 import { filterMistakeBookmarkItems, type MistakeFilterTab } from '../lib/mistakesLogic';
 import { groupMistakeItemsByNcertChapter } from '../lib/ncertMapping';
+import { shuffleRuntimeRandom } from '../lib/optionShuffler';
 import { NcertRefBadge } from './NcertRefBadge';
 import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
 import type {
@@ -179,7 +180,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
   const startMistakesDrill = (queue: MistakeBookmarkItem[]) => {
     if (queue.length === 0) return;
-    setDrillQuestions(queue);
+    setDrillQuestions(shuffleRuntimeRandom(queue));
     setDrillAnswers({});
     setDrillIndex(0);
     setDrillError(null);
