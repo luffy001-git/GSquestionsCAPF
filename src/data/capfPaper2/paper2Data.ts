@@ -680,7 +680,7 @@ export const PAPER_TWO_PROMPTS: readonly PaperTwoPrompt[] = [
       {
         heading: 'Answering Strategy for CAPF Paper II Comprehension',
         points: [
-          'Number your responses 1 to 5 clearly inside the scratchpad so each 4-mark sub-question gets a direct, self-contained 2–3 sentence answer.',
+          'Number your responses 1 to 5 clearly on your answer sheet so each 4-mark sub-question gets a direct, self-contained 2–3 sentence answer.',
           'Paraphrase using your own sentence structure—UPSC examiners penalize verbatim lifting from the passage.',
           'Stick strictly to evidence inside the passage; never import outside river names or statistics not stated in the text.',
         ],

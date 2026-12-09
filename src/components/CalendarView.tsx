@@ -201,7 +201,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </p>
             <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#254D34] tabular-nums">
               {subjectCompletedCount}
-              <span className="text-xs sm:text-sm font-normal text-[#878178]"> / 50</span>
+              <span className="text-xs sm:text-sm font-normal text-[#5F5A54]"> / 50</span>
             </p>
             <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
               {subjectInProgressCount > 0
@@ -218,7 +218,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#23211E] tabular-nums">
                 {cdsAvgProjected !== null ? cdsAvgProjected.toFixed(1) : '—'}
                 {cdsAvgProjected !== null && (
-                  <span className="text-xs sm:text-sm font-normal text-[#878178]"> / 100</span>
+                  <span className="text-xs sm:text-sm font-normal text-[#5F5A54]"> / 100</span>
                 )}
               </p>
               <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
@@ -232,7 +232,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               <p className="text-[11px] sm:text-xs text-[#5E5952]">All 5 Subjects</p>
               <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#23211E] tabular-nums">
                 {totalCompletedAcrossSubjects}
-                <span className="text-xs sm:text-sm font-normal text-[#878178]"> / 250</span>
+                <span className="text-xs sm:text-sm font-normal text-[#5F5A54]"> / 250</span>
               </p>
               <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
                 {progress.totalAttempts}{' '}
@@ -257,7 +257,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <p className="text-[11px] sm:text-xs text-[#5E5952]">Study Streak</p>
             <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#4A3966] tabular-nums">
               {progress.currentStreakDays}
-              <span className="text-xs sm:text-sm font-normal text-[#878178]">
+              <span className="text-xs sm:text-sm font-normal text-[#5F5A54]">
                 {' '}
                 {progress.currentStreakDays === 1 ? 'day' : 'days'}
               </span>
@@ -355,7 +355,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     aria-hidden="true"
                   />
                   <span>{subj.shortName}</span>
-                  <span className="font-mono text-[11px] opacity-80 tabular-nums">
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      isSelected ? 'text-white' : 'text-[#5F5A54]'
+                    }`}
+                  >
                     {completed}/50
                   </span>
                 </button>
