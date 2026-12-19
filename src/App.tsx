@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -79,23 +79,10 @@ import type {
 import { CalendarView } from './components/CalendarView';
 import { AsciiTreeBackground } from './components/AsciiTreeBackground';
 import { GardenAmbianceControl } from './components/GardenAmbianceControl';
-
-const QuizSessionView = lazy(() =>
-  import('./components/QuizSessionView').then((m) => ({ default: m.QuizSessionView }))
-);
-const ProgressDashboard = lazy(() =>
-  import('./components/ProgressDashboard').then((m) => ({ default: m.ProgressDashboard }))
-);
-const MistakesBookmarksView = lazy(() =>
-  import('./components/MistakesBookmarksView').then((m) => ({
-    default: m.MistakesBookmarksView,
-  }))
-);
-const CapfPaperTwoView = lazy(() =>
-  import('./components/CapfPaperTwoView').then((m) => ({
-    default: m.CapfPaperTwoView,
-  }))
-);
+import { QuizSessionView } from './components/QuizSessionView';
+import { ProgressDashboard } from './components/ProgressDashboard';
+import { MistakesBookmarksView } from './components/MistakesBookmarksView';
+import { CapfPaperTwoView } from './components/CapfPaperTwoView';
 
 type AppTab = 'calendar' | 'practice' | 'progress' | 'mistakes';
 
@@ -1267,19 +1254,11 @@ export default function App() {
                 : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
             }
           >
-            <Suspense
-              fallback={
-                <div className="py-16 text-center text-sm text-[#5E5952]">
-                  Loading CAPF Paper-II Descriptive Studio…
-                </div>
-              }
-            >
-              <CapfPaperTwoView
-                key={`p2-${workspaceScopeKey}`}
-                ownerUid={user?.uid ?? 'guest'}
-                sessionScopeKey={workspaceScopeKey}
-              />
-            </Suspense>
+            <CapfPaperTwoView
+              key={`p2-${workspaceScopeKey}`}
+              ownerUid={user?.uid ?? 'guest'}
+              sessionScopeKey={workspaceScopeKey}
+            />
           </div>
         ) : (
           <>
@@ -1305,103 +1284,91 @@ export default function App() {
                     : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
                 }
               >
-                <Suspense
-                  fallback={
-                    <div
-                      className={`py-16 text-center text-sm ${
-                        gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
-                      }`}
-                    >
-                      Loading study workspace…
-                    </div>
-                  }
-                >
-                  {activeTab === 'practice' && (
-                    <QuizSessionView
-                      key={`${effectiveTrack}-${workspaceScopeKey}`}
-                      sessionScopeKey={workspaceScopeKey}
-                      subject={effectiveTrack}
-                      day={activeDay}
-                      blueprint={activeBlueprint}
-                      questions={sessionQuestions}
-                      loading={sessionLoading}
-                      error={sessionError}
-                      draft={activeDraft}
-                      dayAttempts={activeDayAttempts}
-                      initialReviewAttempt={pendingReviewAttempt}
-                      onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
-                      onSaveDraft={handleSaveDraft}
-                      onSubmitQuiz={handleSubmitQuiz}
-                      onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
-                      onBackToCalendar={() => {
-                        setPendingReviewAttempt(null);
-                        setActiveTab('calendar');
-                      }}
-                      onOpenProgress={() => {
-                        setPendingReviewAttempt(null);
-                        setActiveTab('progress');
-                      }}
-                      bookmarkedIds={studyExtras.bookmarkedIds}
-                      onToggleBookmark={handleToggleBookmark}
-                      gardenIsLight={gardenIsLight}
-                    />
-                  )}
+                {activeTab === 'practice' && (
+                  <QuizSessionView
+                    key={`${effectiveTrack}-${workspaceScopeKey}`}
+                    sessionScopeKey={workspaceScopeKey}
+                    subject={effectiveTrack}
+                    day={activeDay}
+                    blueprint={activeBlueprint}
+                    questions={sessionQuestions}
+                    loading={sessionLoading}
+                    error={sessionError}
+                    draft={activeDraft}
+                    dayAttempts={activeDayAttempts}
+                    initialReviewAttempt={pendingReviewAttempt}
+                    onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
+                    onSaveDraft={handleSaveDraft}
+                    onSubmitQuiz={handleSubmitQuiz}
+                    onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
+                    onBackToCalendar={() => {
+                      setPendingReviewAttempt(null);
+                      setActiveTab('calendar');
+                    }}
+                    onOpenProgress={() => {
+                      setPendingReviewAttempt(null);
+                      setActiveTab('progress');
+                    }}
+                    bookmarkedIds={studyExtras.bookmarkedIds}
+                    onToggleBookmark={handleToggleBookmark}
+                    gardenIsLight={gardenIsLight}
+                  />
+                )}
 
-                  {activeTab === 'progress' && (
-                    <ProgressDashboard
-                      key={`${activeExam}-${workspaceScopeKey}`}
-                      activeExam={activeExam}
-                      activeSubject={effectiveTrack}
-                      progress={progress}
-                      attempts={attempts}
-                      onOpenDay={handleOpenDay}
-                      onReviewAttempt={(att) => {
-                        const targetSubject: PracticeTrackSlug =
-                          att.practiceSubject ??
-                          (att.examId === 'cds' ? 'cds-english' : 'general-science');
-                        setPendingReviewAttempt(att);
-                        if (targetSubject === 'cds-english') {
-                          setActiveExam('cds');
-                          saveStoredActiveExam('cds');
-                        } else {
-                          setActiveExam('capf');
-                          saveStoredActiveExam('capf');
-                          setActiveCapfPaper('paper-1');
-                          saveStoredCapfPaper('paper-1');
-                          setActiveSubject(targetSubject);
-                          saveStoredActiveSubject(targetSubject);
-                        }
-                        setActiveDay(att.day);
-                        setActiveTab('practice');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      onOpenMistakesForChapter={(chapterLabel) => {
-                        setPendingMistakesChapter(chapterLabel);
-                        setActiveTab('mistakes');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                    />
-                  )}
+                {activeTab === 'progress' && (
+                  <ProgressDashboard
+                    key={`${activeExam}-${workspaceScopeKey}`}
+                    activeExam={activeExam}
+                    activeSubject={effectiveTrack}
+                    progress={progress}
+                    attempts={attempts}
+                    onOpenDay={handleOpenDay}
+                    onReviewAttempt={(att) => {
+                      const targetSubject: PracticeTrackSlug =
+                        att.practiceSubject ??
+                        (att.examId === 'cds' ? 'cds-english' : 'general-science');
+                      setPendingReviewAttempt(att);
+                      if (targetSubject === 'cds-english') {
+                        setActiveExam('cds');
+                        saveStoredActiveExam('cds');
+                      } else {
+                        setActiveExam('capf');
+                        saveStoredActiveExam('capf');
+                        setActiveCapfPaper('paper-1');
+                        saveStoredCapfPaper('paper-1');
+                        setActiveSubject(targetSubject);
+                        saveStoredActiveSubject(targetSubject);
+                      }
+                      setActiveDay(att.day);
+                      setActiveTab('practice');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    onOpenMistakesForChapter={(chapterLabel) => {
+                      setPendingMistakesChapter(chapterLabel);
+                      setActiveTab('mistakes');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                )}
 
-                  {activeTab === 'mistakes' && (
-                    <MistakesBookmarksView
-                      key={`${activeExam}-${workspaceScopeKey}`}
-                      sessionScopeKey={workspaceScopeKey}
-                      activeExam={activeExam}
-                      activeSubject={effectiveTrack}
-                      attempts={attempts}
-                      extras={studyExtras}
-                      getAuthToken={getOptionalAuthToken}
-                      onToggleBookmark={handleToggleBookmark}
-                      onToggleMastered={handleToggleMastered}
-                      onApplyDrillMastery={handleApplyDrillMastery}
-                      onOpenDay={handleOpenDay}
-                      onDrillModeChange={setMistakesDrillActive}
-                      initialNcertChapter={pendingMistakesChapter ?? undefined}
-                      onConsumeInitialNcertChapter={() => setPendingMistakesChapter(null)}
-                    />
-                  )}
-                </Suspense>
+                {activeTab === 'mistakes' && (
+                  <MistakesBookmarksView
+                    key={`${activeExam}-${workspaceScopeKey}`}
+                    sessionScopeKey={workspaceScopeKey}
+                    activeExam={activeExam}
+                    activeSubject={effectiveTrack}
+                    attempts={attempts}
+                    extras={studyExtras}
+                    getAuthToken={getOptionalAuthToken}
+                    onToggleBookmark={handleToggleBookmark}
+                    onToggleMastered={handleToggleMastered}
+                    onApplyDrillMastery={handleApplyDrillMastery}
+                    onOpenDay={handleOpenDay}
+                    onDrillModeChange={setMistakesDrillActive}
+                    initialNcertChapter={pendingMistakesChapter ?? undefined}
+                    onConsumeInitialNcertChapter={() => setPendingMistakesChapter(null)}
+                  />
+                )}
               </div>
             )}
           </>
