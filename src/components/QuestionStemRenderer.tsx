@@ -51,7 +51,10 @@ export function formatQuestionMetadataLine(
  * Safely renders inline `[[highlighted]]` tokens as bold + underlined JSX spans
  * without ever using dangerouslySetInnerHTML.
  */
-export function renderInlineHighlights(text: string): React.ReactNode {
+export function renderInlineHighlights(
+  text: string,
+  gardenIsLight = true
+): React.ReactNode {
   if (!text.includes('[[')) return text;
 
   const parts = text.split(/(\[\[[^\]]+\]\])/g);
@@ -61,7 +64,11 @@ export function renderInlineHighlights(text: string): React.ReactNode {
       return (
         <strong
           key={`hl-${index}`}
-          className="font-semibold underline decoration-2 underline-offset-4 decoration-[#264962] text-[#1A3548] bg-[#EAF2F7]/65 px-1 rounded-xs"
+          className={`font-semibold underline decoration-2 underline-offset-4 px-1 rounded-xs ${
+            gardenIsLight
+              ? 'decoration-[#264962] text-[#1A3548] bg-[#EAF2F7]/65'
+              : 'decoration-[#8BC4E8] text-[#E6F3FB] bg-[#234157]/60'
+          }`}
         >
           {inner}
         </strong>
@@ -71,7 +78,11 @@ export function renderInlineHighlights(text: string): React.ReactNode {
   });
 }
 
-function renderPassageParagraph(paragraph: string, activeBlank?: string): React.ReactNode {
+function renderPassageParagraph(
+  paragraph: string,
+  activeBlank?: string,
+  gardenIsLight = true
+): React.ReactNode {
   const tokenRegex = /(\[\d+\]|\[\[[^\]]+\]\])/g;
   const parts = paragraph.split(tokenRegex);
   const normalizedActive = activeBlank?.trim();
@@ -84,8 +95,12 @@ function renderPassageParagraph(paragraph: string, activeBlank?: string): React.
           key={`blank-${idx}`}
           className={`inline-flex items-center font-mono text-xs font-semibold rounded px-1.5 py-0.5 mx-0.5 align-baseline ${
             isCurrent
-              ? 'bg-[#264962] text-white ring-2 ring-[#264962]/20'
-              : 'bg-[#EFECE5] text-[#5E5952] border border-[#DDD7CC]'
+              ? gardenIsLight
+                ? 'bg-[#264962] text-white ring-2 ring-[#264962]/20'
+                : 'bg-[#78B9E0] text-[#0F2433] ring-2 ring-[#78B9E0]/30'
+              : gardenIsLight
+                ? 'bg-[#EFECE5] text-[#5E5952] border border-[#DDD7CC]'
+                : 'bg-white/10 text-[#DDD2D5] border border-white/18'
           }`}
         >
           {part}
@@ -96,7 +111,11 @@ function renderPassageParagraph(paragraph: string, activeBlank?: string): React.
       return (
         <strong
           key={`phl-${idx}`}
-          className="font-semibold underline decoration-2 underline-offset-4 decoration-[#264962] text-[#1A3548]"
+          className={`font-semibold underline decoration-2 underline-offset-4 ${
+            gardenIsLight
+              ? 'decoration-[#264962] text-[#1A3548]'
+              : 'decoration-[#8BC4E8] text-[#E6F3FB]'
+          }`}
         >
           {part.slice(2, -2)}
         </strong>
@@ -111,6 +130,7 @@ interface PassagePaneProps {
   passageText: string;
   activeBlank?: string;
   compact?: boolean;
+  gardenIsLight?: boolean;
 }
 
 export const PassagePane: React.FC<PassagePaneProps> = ({
@@ -118,6 +138,7 @@ export const PassagePane: React.FC<PassagePaneProps> = ({
   passageText,
   activeBlank,
   compact = false,
+  gardenIsLight = true,
 }) => {
   const paragraphs = passageText
     .split(/\n{2,}/)
@@ -128,21 +149,29 @@ export const PassagePane: React.FC<PassagePaneProps> = ({
     <div className={compact ? 'space-y-2.5' : 'space-y-3.5'}>
       {passageTitle && (
         <div className="space-y-0.5">
-          <p className="text-[11px] font-mono uppercase tracking-wide text-[#5E5952]">
+          <p
+            className={`text-[11px] font-mono uppercase tracking-wide ${
+              gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+            }`}
+          >
             {activeBlank ? `Cloze Passage · Active Blank ${activeBlank}` : 'Reading Passage'}
           </p>
-          <h3 className="font-display text-base sm:text-lg font-semibold text-[#23211E] leading-snug">
+          <h3
+            className={`font-display text-base sm:text-lg font-semibold leading-snug ${
+              gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+            }`}
+          >
             {passageTitle}
           </h3>
         </div>
       )}
       <div
-        className={`space-y-3 text-[#2D2A26] ${
-          compact ? 'text-[13px] leading-relaxed' : 'text-[14px] sm:text-[15px] leading-[1.75]'
-        }`}
+        className={`space-y-3 ${
+          gardenIsLight ? 'text-[#2D2A26]' : 'text-[#F0E9EC]'
+        } ${compact ? 'text-[13px] leading-relaxed' : 'text-[14px] sm:text-[15px] leading-[1.75]'}`}
       >
         {paragraphs.map((para, idx) => (
-          <p key={idx}>{renderPassageParagraph(para, activeBlank)}</p>
+          <p key={idx}>{renderPassageParagraph(para, activeBlank, gardenIsLight)}</p>
         ))}
       </div>
     </div>
@@ -189,10 +218,13 @@ function parseMatchListStem(stem: string): ParsedMatchList | null {
   };
 }
 
-function renderSpottingErrorLine(sentenceLine: string): React.ReactNode {
+function renderSpottingErrorLine(
+  sentenceLine: string,
+  gardenIsLight = true
+): React.ReactNode {
   const segments = sentenceLine.split(/\s*\/\s*/).filter(Boolean);
   if (segments.length < 3) {
-    return renderInlineHighlights(sentenceLine);
+    return renderInlineHighlights(sentenceLine, gardenIsLight);
   }
 
   return (
@@ -202,19 +234,28 @@ function renderSpottingErrorLine(sentenceLine: string): React.ReactNode {
         return (
           <React.Fragment key={`err-seg-${idx}`}>
             {idx > 0 && (
-              <span className="mx-1.5 text-[#A0998E] font-mono select-none" aria-hidden="true">
+              <span
+                className={`mx-1.5 font-mono select-none ${
+                  gardenIsLight ? 'text-[#A0998E]' : 'text-[#9E9397]'
+                }`}
+                aria-hidden="true"
+              >
                 /
               </span>
             )}
             {match ? (
               <span className="inline">
-                <span className="font-mono text-xs font-semibold text-[#264962] mr-1">
+                <span
+                  className={`font-mono text-xs font-semibold mr-1 ${
+                    gardenIsLight ? 'text-[#264962]' : 'text-[#8BC4E8]'
+                  }`}
+                >
                   ({match[1].toLowerCase()})
                 </span>
-                <span>{renderInlineHighlights(match[2])}</span>
+                <span>{renderInlineHighlights(match[2], gardenIsLight)}</span>
               </span>
             ) : (
-              <span>{renderInlineHighlights(seg)}</span>
+              <span>{renderInlineHighlights(seg, gardenIsLight)}</span>
             )}
           </React.Fragment>
         );
@@ -231,6 +272,7 @@ interface QuestionStemRendererProps {
   s1?: string;
   s6?: string;
   compact?: boolean;
+  gardenIsLight?: boolean;
 }
 
 export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
@@ -241,10 +283,13 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
   s1,
   s6,
   compact = false,
+  gardenIsLight = true,
 }) => {
   const textSizeClass = compact
     ? 'text-sm sm:text-[15px] leading-relaxed'
     : 'text-base sm:text-[17px] leading-[1.68]';
+  const stemTextColor = gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]';
+  const orderColor = gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]';
 
   // 1. Match-the-List structured two-column table
   if (questionFormat === 'match-list' || (stem.includes('LIST_I:') && stem.includes('LIST_II:'))) {
@@ -253,43 +298,78 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
       const rowCount = Math.max(parsed.leftItems.length, parsed.rightItems.length);
       return (
         <div className="space-y-3.5">
-          <p className={`font-sans font-medium text-[#23211E] ${textSizeClass}`}>
+          <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
             {orderNumber !== undefined && (
-              <span className="font-mono text-[#5E5952] mr-2 tabular-nums">{orderNumber}.</span>
+              <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
             )}
-            {renderInlineHighlights(parsed.instruction)}
+            {renderInlineHighlights(parsed.instruction, gardenIsLight)}
           </p>
 
-          <div className="overflow-x-auto rounded-xl border border-[#E6E2DA] bg-[#FAF9F6]">
+          <div
+            className={`overflow-x-auto rounded-xl border ${
+              gardenIsLight
+                ? 'border-[#E6E2DA] bg-[#FAF9F6]/80'
+                : 'border-white/14 bg-white/[0.04]'
+            }`}
+          >
             <table className="w-full text-left border-collapse text-sm">
               <thead>
-                <tr className="border-b border-[#E6E2DA] bg-[#F3F1EC] text-xs font-semibold text-[#5E5952]">
+                <tr
+                  className={`border-b text-xs font-semibold ${
+                    gardenIsLight
+                      ? 'border-[#E6E2DA] bg-[#F3F1EC]/85 text-[#5E5952]'
+                      : 'border-white/14 bg-white/[0.06] text-[#DDD2D5]'
+                  }`}
+                >
                   <th className="py-2.5 px-3.5 w-1/2">List-I (Term / Word)</th>
-                  <th className="py-2.5 px-3.5 w-1/2 border-l border-[#E6E2DA]">
+                  <th
+                    className={`py-2.5 px-3.5 w-1/2 border-l ${
+                      gardenIsLight ? 'border-[#E6E2DA]' : 'border-white/14'
+                    }`}
+                  >
                     List-II (Meaning)
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EFECE5] text-[#23211E]">
+              <tbody
+                className={`divide-y ${
+                  gardenIsLight
+                    ? 'divide-[#EFECE5] text-[#23211E]'
+                    : 'divide-white/10 text-[#F3ECEF]'
+                }`}
+              >
                 {Array.from({ length: rowCount }, (_, i) => {
                   const left = parsed.leftItems[i];
                   const right = parsed.rightItems[i];
                   return (
-                    <tr key={i} className="bg-white/70">
+                    <tr
+                      key={i}
+                      className={gardenIsLight ? 'bg-white/60' : 'bg-transparent'}
+                    >
                       <td className="py-2.5 px-3.5 align-top">
                         {left && (
                           <div className="flex items-start gap-2">
-                            <span className="font-mono text-xs font-semibold text-[#264962] mt-0.5 shrink-0">
+                            <span
+                              className={`font-mono text-xs font-semibold mt-0.5 shrink-0 ${
+                                gardenIsLight ? 'text-[#264962]' : 'text-[#8BC4E8]'
+                              }`}
+                            >
                               {left.code}.
                             </span>
                             <span className="font-medium">{left.text}</span>
                           </div>
                         )}
                       </td>
-                      <td className="py-2.5 px-3.5 align-top border-l border-[#EFECE5]">
+                      <td
+                        className={`py-2.5 px-3.5 align-top border-l ${
+                          gardenIsLight ? 'border-[#EFECE5]' : 'border-white/10'
+                        }`}
+                      >
                         {right && (
                           <div className="flex items-start gap-2">
-                            <span className="font-mono text-xs font-semibold text-[#5E5952] mt-0.5 shrink-0">
+                            <span
+                              className={`font-mono text-xs font-semibold mt-0.5 shrink-0 ${orderColor}`}
+                            >
                               {right.code}.
                             </span>
                             <span>{right.text}</span>
@@ -325,31 +405,47 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
 
     return (
       <div className="space-y-3.5">
-        <p className={`font-sans font-medium text-[#23211E] ${textSizeClass}`}>
+        <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
           {orderNumber !== undefined && (
-            <span className="font-mono text-[#5E5952] mr-2 tabular-nums">{orderNumber}.</span>
+            <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
           )}
-          {renderInlineHighlights(stem)}
+          {renderInlineHighlights(stem, gardenIsLight)}
         </p>
 
-        <div className="rounded-xl border border-[#E6E2DA] divide-y divide-[#EFECE5] overflow-hidden">
+        <div
+          className={`rounded-xl border divide-y overflow-hidden ${
+            gardenIsLight
+              ? 'border-[#E6E2DA] divide-[#EFECE5]'
+              : 'border-white/14 divide-white/10'
+          }`}
+        >
           {rows.map((row) => (
             <div
               key={row.label}
               className={`px-3.5 py-2.5 flex items-start gap-3 text-sm leading-relaxed ${
-                row.isAnchor ? 'bg-[#F3F1EC]/75 text-[#23211E]' : 'bg-white text-[#23211E]'
+                gardenIsLight
+                  ? row.isAnchor
+                    ? 'bg-[#F3F1EC]/75 text-[#23211E]'
+                    : 'bg-white/75 text-[#23211E]'
+                  : row.isAnchor
+                    ? 'bg-white/[0.08] text-[#FAF3F4]'
+                    : 'bg-white/[0.03] text-[#F0E9EC]'
               }`}
             >
               <span
                 className={`font-mono text-xs font-semibold w-7 h-6 rounded flex items-center justify-center shrink-0 mt-0.5 ${
                   row.isAnchor
-                    ? 'bg-[#264962] text-white'
-                    : 'bg-[#FAF9F6] border border-[#DDD7CC] text-[#5E5952]'
+                    ? gardenIsLight
+                      ? 'bg-[#264962] text-white'
+                      : 'bg-[#78B9E0] text-[#0F2433]'
+                    : gardenIsLight
+                      ? 'bg-[#FAF9F6] border border-[#DDD7CC] text-[#5E5952]'
+                      : 'bg-white/10 border border-white/18 text-[#DDD2D5]'
                 }`}
               >
                 {row.label}
               </span>
-              <span>{renderInlineHighlights(row.text)}</span>
+              <span>{renderInlineHighlights(row.text, gardenIsLight)}</span>
             </div>
           ))}
         </div>
@@ -367,27 +463,27 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
     if (lines.length >= 2) {
       return (
         <div className="space-y-2.5">
-          <p className="text-xs font-medium text-[#5E5952]">
+          <p className={`text-xs font-medium ${orderColor}`}>
             {orderNumber !== undefined && (
-              <span className="font-mono font-semibold text-[#23211E] mr-1.5 tabular-nums">
+              <span className={`font-mono font-semibold ${stemTextColor} mr-1.5 tabular-nums`}>
                 {orderNumber}.
               </span>
             )}
             {lines[0]}
           </p>
-          <p className={`font-sans font-medium text-[#23211E] ${textSizeClass}`}>
-            {renderSpottingErrorLine(lines.slice(1).join(' '))}
+          <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
+            {renderSpottingErrorLine(lines.slice(1).join(' '), gardenIsLight)}
           </p>
         </div>
       );
     }
 
     return (
-      <p className={`font-sans font-medium text-[#23211E] ${textSizeClass}`}>
+      <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
         {orderNumber !== undefined && (
-          <span className="font-mono text-[#5E5952] mr-2 tabular-nums">{orderNumber}.</span>
+          <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
         )}
-        {renderSpottingErrorLine(stem)}
+        {renderSpottingErrorLine(stem, gardenIsLight)}
       </p>
     );
   }
@@ -396,13 +492,13 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
   const lines = stem.split('\n');
   if (lines.length > 1) {
     return (
-      <div className={`font-sans font-medium text-[#23211E] space-y-2 ${textSizeClass}`}>
+      <div className={`font-sans font-medium ${stemTextColor} space-y-2 ${textSizeClass}`}>
         {lines.map((line, idx) => (
           <p key={idx}>
             {idx === 0 && orderNumber !== undefined && (
-              <span className="font-mono text-[#5E5952] mr-2 tabular-nums">{orderNumber}.</span>
+              <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
             )}
-            {renderInlineHighlights(line)}
+            {renderInlineHighlights(line, gardenIsLight)}
           </p>
         ))}
       </div>
@@ -410,11 +506,11 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
   }
 
   return (
-    <p className={`font-sans font-medium text-[#23211E] ${textSizeClass}`}>
+    <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
       {orderNumber !== undefined && (
-        <span className="font-mono text-[#5E5952] mr-2 tabular-nums">{orderNumber}.</span>
+        <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
       )}
-      {renderInlineHighlights(stem)}
+      {renderInlineHighlights(stem, gardenIsLight)}
     </p>
   );
 };

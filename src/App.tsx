@@ -1028,8 +1028,8 @@ export default function App() {
       <header
         className={`sticky top-0 z-30 h-[52px] md:h-16 border-b transition-colors duration-500 ${
           gardenIsLight
-            ? 'bg-[#FAF9F6]/90 border-[#E6E2DA]'
-            : 'bg-[#181319]/84 border-white/14'
+            ? 'bg-[#FAF9F6]/96 border-[#E6E2DA]'
+            : 'bg-[#181319]/95 border-white/14'
         }`}
       >
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-8">
@@ -1300,14 +1300,18 @@ export default function App() {
             {activeTab !== 'calendar' && (
               <div
                 className={
-                  gardenIsLight
+                  gardenIsLight || activeTab === 'practice'
                     ? ''
                     : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
                 }
               >
                 <Suspense
                   fallback={
-                    <div className="py-16 text-center text-sm text-[#5E5952]">
+                    <div
+                      className={`py-16 text-center text-sm ${
+                        gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
+                      }`}
+                    >
                       Loading study workspace…
                     </div>
                   }
@@ -1339,6 +1343,7 @@ export default function App() {
                       }}
                       bookmarkedIds={studyExtras.bookmarkedIds}
                       onToggleBookmark={handleToggleBookmark}
+                      gardenIsLight={gardenIsLight}
                     />
                   )}
 

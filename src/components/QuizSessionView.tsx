@@ -70,6 +70,7 @@ interface QuizSessionViewProps {
   onOpenProgress: () => void;
   bookmarkedIds?: string[];
   onToggleBookmark?: (questionId: string, scopeKey?: string) => void;
+  gardenIsLight?: boolean;
 }
 
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
@@ -93,6 +94,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   onOpenProgress,
   bookmarkedIds = [],
   onToggleBookmark,
+  gardenIsLight = true,
 }) => {
   const isCdsEnglish = subject === 'cds-english';
   const subjectMeta = getSubjectMeta(subject);
@@ -341,9 +343,21 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         ? `${target.sessionLabel ?? subjectMeta.name} · Attempt #${target.attemptNumber}`
         : `${subjectMeta.shortName} · Day ${String(day).padStart(2, '0')} · Attempt #${target?.attemptNumber ?? 1}`;
     return (
-      <div className="py-16 text-center space-y-3">
-        <p className="font-display text-xl text-[#23211E]">Loading {reviewHeading} Review…</p>
-        <p className="text-sm text-[#5E5952]">
+      <div
+        className={`max-w-xl mx-auto my-6 rounded-2xl border py-14 px-6 text-center space-y-3 ${
+          gardenIsLight
+            ? 'bg-[#FAF9F6]/74 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+            : 'bg-[#171219]/68 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+        }`}
+      >
+        <p
+          className={`font-display text-xl ${
+            gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+          }`}
+        >
+          Loading {reviewHeading} Review…
+        </p>
+        <p className={`text-sm ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}>
           {isCdsEnglish
             ? 'Preparing your question-by-question CDS English solutions and projected 100-mark score.'
             : 'Preparing your question-by-question explanations and NCERT references.'}
@@ -355,44 +369,62 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   // Review Mode
   if (mode === 'review' && activeReview) {
     return (
-      <QuizReviewView
-        key={`${sessionScopeKey}-${activeReview.attempt?.id ?? 'latest'}`}
-        result={activeReview.result}
-        dayTitle={
-          blueprint?.title ??
-          activeReview.result.sessionLabel ??
-          activeReview.attempt?.sessionLabel ??
-          sessionTitle
+      <div
+        className={
+          gardenIsLight
+            ? ''
+            : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
         }
-        attemptMeta={
-          activeReview.attempt
-            ? {
-                attemptNumber: activeReview.attempt.attemptNumber,
-                submittedAt: activeReview.attempt.submittedAt,
-              }
-            : undefined
-        }
-        allDayAttempts={dayAttempts}
-        activeAttemptId={activeReview.attempt?.id}
-        onSelectAttempt={handleOpenHistoricalAttempt}
-        onRetake={handleStartRetake}
-        onBackToCalendar={onBackToCalendar}
-        onOpenProgress={onOpenProgress}
-        bookmarkedIds={bookmarkedIds}
-        onToggleBookmark={
-          onToggleBookmark ? (qId) => onToggleBookmark(qId, scopeKeyRef.current) : undefined
-        }
-      />
+      >
+        <QuizReviewView
+          key={`${sessionScopeKey}-${activeReview.attempt?.id ?? 'latest'}`}
+          result={activeReview.result}
+          dayTitle={
+            blueprint?.title ??
+            activeReview.result.sessionLabel ??
+            activeReview.attempt?.sessionLabel ??
+            sessionTitle
+          }
+          attemptMeta={
+            activeReview.attempt
+              ? {
+                  attemptNumber: activeReview.attempt.attemptNumber,
+                  submittedAt: activeReview.attempt.submittedAt,
+                }
+              : undefined
+          }
+          allDayAttempts={dayAttempts}
+          activeAttemptId={activeReview.attempt?.id}
+          onSelectAttempt={handleOpenHistoricalAttempt}
+          onRetake={handleStartRetake}
+          onBackToCalendar={onBackToCalendar}
+          onOpenProgress={onOpenProgress}
+          bookmarkedIds={bookmarkedIds}
+          onToggleBookmark={
+            onToggleBookmark ? (qId) => onToggleBookmark(qId, scopeKeyRef.current) : undefined
+          }
+        />
+      </div>
     );
   }
 
   if (loading) {
     return (
-      <div className="py-16 text-center space-y-3">
-        <p className="font-display text-xl text-[#23211E]">
+      <div
+        className={`max-w-xl mx-auto my-6 rounded-2xl border py-14 px-6 text-center space-y-3 ${
+          gardenIsLight
+            ? 'bg-[#FAF9F6]/74 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+            : 'bg-[#171219]/68 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+        }`}
+      >
+        <p
+          className={`font-display text-xl ${
+            gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+          }`}
+        >
           Loading {subjectMeta.shortName} · Day {String(day).padStart(2, '0')}…
         </p>
-        <p className="text-sm text-[#5E5952]">
+        <p className={`text-sm ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}>
           {isCdsEnglish
             ? 'Preparing 20 official-pattern UPSC CDS English questions.'
             : 'Preparing 20 difficulty-graded UPSC CAPF Paper-I questions.'}
@@ -403,11 +435,25 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
   if (error || !blueprint || questions.length === 0) {
     return (
-      <div className="max-w-xl mx-auto my-10 rounded-2xl bg-white border border-[#E6E2DA] p-8 space-y-4">
-        <h1 className="font-display text-2xl font-semibold text-[#23211E]">
+      <div
+        className={`max-w-xl mx-auto my-10 rounded-2xl border p-8 space-y-4 ${
+          gardenIsLight
+            ? 'bg-[#FAF9F6]/74 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+            : 'bg-[#171219]/70 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+        }`}
+      >
+        <h1
+          className={`font-display text-2xl font-semibold ${
+            gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+          }`}
+        >
           {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Unavailable
         </h1>
-        <p className="text-sm text-[#5E5952] leading-relaxed">
+        <p
+          className={`text-sm leading-relaxed ${
+            gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+          }`}
+        >
           {error || 'Unable to load questions for this session right now. Please try again.'}
         </p>
         <button
@@ -431,15 +477,33 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         <button
           type="button"
           onClick={onBackToCalendar}
-          className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-2 cursor-pointer"
+          className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
+            gardenIsLight
+              ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 text-[#23211E] hover:bg-white/90'
+              : 'bg-[#171219]/68 border-white/15 text-[#FAF3F4] hover:bg-[#231B26]/82'
+          }`}
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>Back to 50-Day Calendar</span>
         </button>
 
-        <section className="rounded-2xl bg-white border border-[#E6E2DA] p-6 sm:p-8 space-y-6">
-          <div className="space-y-2 pb-5 border-b border-[#E6E2DA]">
-            <p className="text-xs text-[#254D34] font-medium inline-flex items-center gap-1.5">
+        <section
+          className={`rounded-2xl border p-6 sm:p-8 space-y-6 ${
+            gardenIsLight
+              ? 'bg-[#FAF9F6]/74 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.78)]'
+              : 'bg-[#171219]/70 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+          }`}
+        >
+          <div
+            className={`space-y-2 pb-5 border-b ${
+              gardenIsLight ? 'border-[#E6E2DA]' : 'border-white/12'
+            }`}
+          >
+            <p
+              className={`text-xs font-medium inline-flex items-center gap-1.5 ${
+                gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]'
+              }`}
+            >
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               <span>
                 {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Completed ·{' '}
@@ -448,11 +512,15 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 {projectedBest !== null ? ` (Proj. ${projectedBest.toFixed(1)}/100)` : ''}
               </span>
             </p>
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
+            <h1
+              className={`font-display text-2xl sm:text-3xl font-semibold ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
               {blueprint?.title ??
                 `${subjectMeta.shortName} · Day ${String(day).padStart(2, '0')} Session`}
             </h1>
-            <p className="text-sm text-[#5E5952]">
+            <p className={`text-sm ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}>
               Revisit any completed attempt below to inspect detailed explanations, or start a fresh
               retake. Original scores are preserved permanently.
             </p>
@@ -471,7 +539,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               type="button"
               onClick={() => handleOpenHistoricalAttempt(dayAttempts[dayAttempts.length - 1])}
               disabled={loadingReviewId !== null}
-              className="min-h-[46px] px-5 py-2.5 rounded-xl bg-[#EBF2EC] text-[#254D34] text-sm font-medium hover:bg-[#DCE8DF] inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
+              className={`min-h-[46px] px-5 py-2.5 rounded-xl border text-sm font-medium inline-flex items-center gap-2 cursor-pointer disabled:opacity-60 ${
+                gardenIsLight
+                  ? 'bg-[#EBF2EC]/85 border-[#C8DACB] text-[#254D34] hover:bg-[#DCE8DF]'
+                  : 'bg-[#1B3826]/75 border-[#7FB692]/35 text-[#B4E8C5] hover:bg-[#234730]'
+              }`}
             >
               <Play className="w-4 h-4" aria-hidden="true" />
               <span>Review Latest Attempt</span>
@@ -485,14 +557,24 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           )}
 
           <div className="space-y-3 pt-2">
-            <h2 className="text-xs font-semibold text-[#5E5952] inline-flex items-center gap-1.5">
+            <h2
+              className={`text-xs font-semibold inline-flex items-center gap-1.5 ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
               <History className="w-4 h-4" aria-hidden="true" />
               <span>
                 Attempt History for {subjectMeta.shortName} · Day {day}
               </span>
             </h2>
 
-            <div className="divide-y divide-[#E6E2DA] border border-[#E6E2DA] rounded-xl overflow-hidden">
+            <div
+              className={`divide-y border rounded-xl overflow-hidden ${
+                gardenIsLight
+                  ? 'divide-[#E6E2DA] border-[#E6E2DA]'
+                  : 'divide-white/10 border-white/14'
+              }`}
+            >
               {[...dayAttempts].reverse().map((att) => {
                 const proj = isCdsEnglish
                   ? (att.projectedPaperScore ?? Math.round(att.score * 6 * 100) / 100)
@@ -500,14 +582,24 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 return (
                   <div
                     key={att.id}
-                    className="p-4 bg-[#FAF9F6] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                      gardenIsLight ? 'bg-[#FAF9F6]/65' : 'bg-white/[0.04]'
+                    }`}
                   >
                     <div className="space-y-0.5">
-                      <p className="text-sm font-semibold text-[#23211E] font-mono tabular-nums">
+                      <p
+                        className={`text-sm font-semibold font-mono tabular-nums ${
+                          gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                        }`}
+                      >
                         Attempt #{att.attemptNumber} · Score {att.score.toFixed(2)} / {att.maxScore}
                         {proj !== null ? ` · Proj. ${proj.toFixed(1)}/100` : ''}
                       </p>
-                      <p className="text-xs text-[#5E5952] font-mono tabular-nums">
+                      <p
+                        className={`text-xs font-mono tabular-nums ${
+                          gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+                        }`}
+                      >
                         {att.correctCount} correct · {att.incorrectCount} incorrect ·{' '}
                         {att.unansweredCount} skipped · {att.accuracyPct}% accuracy ·{' '}
                         {new Date(att.submittedAt).toLocaleString()}
@@ -517,7 +609,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                       type="button"
                       onClick={() => handleOpenHistoricalAttempt(att)}
                       disabled={loadingReviewId === att.id}
-                      className="min-h-[40px] px-4 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap self-start sm:self-center"
+                      className={`min-h-[40px] px-4 py-2 rounded-xl border text-xs font-medium cursor-pointer whitespace-nowrap self-start sm:self-center ${
+                        gardenIsLight
+                          ? 'bg-white/85 border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC]'
+                          : 'bg-white/10 border-white/18 text-[#FAF3F4] hover:bg-white/18'
+                      }`}
                     >
                       {loadingReviewId === att.id ? 'Loading…' : 'Review Solutions'}
                     </button>
@@ -535,18 +631,32 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   return (
     <div className="pb-24 md:pb-12 pt-1">
       {/* Compact Session Header Bar (zero mid-word clipping on 320px–430px + responsive palette trigger) */}
-      <div className="flex items-center justify-between gap-2 sm:gap-3 pb-3.5 sm:pb-4 mb-5 sm:mb-6 border-b border-[#E6E2DA]">
+      <div
+        className={`flex items-center justify-between gap-2 sm:gap-3 rounded-2xl border px-3.5 py-3 sm:px-5 sm:py-3.5 mb-4 sm:mb-5 transition-colors duration-500 ${
+          gardenIsLight
+            ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+            : 'bg-[#171219]/68 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+        }`}
+      >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={onBackToCalendar}
             aria-label="Back to 50-Day Calendar"
-            className="min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl bg-white border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer shrink-0"
+            className={`min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] rounded-xl border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${
+              gardenIsLight
+                ? 'bg-white/75 border-[#E6E2DA] text-[#23211E] hover:bg-white'
+                : 'bg-white/10 border-white/18 text-[#FAF3F4] hover:bg-white/18'
+            }`}
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0 flex-1 space-y-0.5">
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 font-mono text-[11px] sm:text-xs text-[#5E5952] tabular-nums">
+            <div
+              className={`flex items-center gap-1.5 sm:gap-2 min-w-0 font-mono text-[11px] sm:text-xs tabular-nums ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
               <span className="truncate">
                 <span className="hidden sm:inline">{subjectMeta.shortName} · </span>
                 <span className="sm:hidden">D</span>
@@ -557,7 +667,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 {currentIndex + 1}/{questions.length}
               </span>
               <span
-                className="shrink-0 inline-flex items-center rounded-md bg-[#EBF2EC] border border-[#C8DACB] px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold text-[#254D34] whitespace-nowrap leading-none"
+                className={`shrink-0 inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold whitespace-nowrap leading-none ${
+                  gardenIsLight
+                    ? 'bg-[#EBF2EC]/90 border-[#C8DACB] text-[#254D34]'
+                    : 'bg-[#1B3826]/78 border-[#7FB692]/35 text-[#B4E8C5]'
+                }`}
                 aria-label={`${attemptedCount} of ${questions.length} attempted`}
               >
                 <span className="sm:hidden">
@@ -566,7 +680,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 <span className="hidden sm:inline">{attemptedCount} Attempted</span>
               </span>
             </div>
-            <h1 className="font-display text-sm sm:text-lg font-semibold text-[#23211E] truncate">
+            <h1
+              className={`font-display text-sm sm:text-lg font-semibold truncate ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
               {sessionTitle}
             </h1>
           </div>
@@ -580,9 +698,16 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             aria-label={`Open Question Palette (${attemptedCount} of ${questions.length} answered)`}
             className={`hidden md:inline-flex ${
               hasPassage ? '' : 'lg:hidden'
-            } min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-[#23211E] text-xs sm:text-sm font-medium hover:bg-[#F3F1EC] items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0`}
+            } min-h-[42px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-medium items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+              gardenIsLight
+                ? 'bg-white/75 border-[#E6E2DA] text-[#23211E] hover:bg-white'
+                : 'bg-white/10 border-white/18 text-[#FAF3F4] hover:bg-white/18'
+            }`}
           >
-            <Grid className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
+            <Grid
+              className={`w-4 h-4 ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}
+              aria-hidden="true"
+            />
             <span className="font-mono tabular-nums">
               Palette ({attemptedCount}/{questions.length})
             </span>
@@ -592,7 +717,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             type="button"
             onClick={() => setShowConfirmModal(true)}
             aria-label="Submit Test"
-            className="min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
           >
             <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
             <span className="sm:hidden">Submit</span>
@@ -602,9 +727,16 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       </div>
 
       {/* Linear Session Progress Bar */}
-      <div className="w-full h-1.5 bg-[#EBE8E1] rounded-full overflow-hidden mb-6" aria-hidden="true">
+      <div
+        className={`w-full h-1.5 rounded-full overflow-hidden mb-5 sm:mb-6 ${
+          gardenIsLight ? 'bg-[#EBE8E1]/75' : 'bg-white/14'
+        }`}
+        aria-hidden="true"
+      >
         <div
-          className="h-full bg-[#254D34] transition-all duration-200"
+          className={`h-full transition-all duration-200 ${
+            gardenIsLight ? 'bg-[#254D34]' : 'bg-[#82C99A]'
+          }`}
           style={{ width: `${((currentIndex + 1) / questions.length) * 100}%` }}
         />
       </div>
@@ -613,21 +745,42 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       {hasPassage && currentQuestion?.passageText && (
         <section
           aria-label="Reading Passage"
-          className="lg:hidden mb-5 rounded-2xl bg-[#FFFEFA] border border-[#E6E2DA] overflow-hidden"
+          className={`lg:hidden mb-5 rounded-2xl border overflow-hidden ${
+            gardenIsLight
+              ? 'bg-[#FFFEFA]/76 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+              : 'bg-[#171219]/72 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+          }`}
         >
           <button
             type="button"
             onClick={() => setMobilePassageOpen((open) => !open)}
             aria-expanded={mobilePassageOpen}
-            className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left bg-[#F3F1EC]/75 border-b border-[#E6E2DA] cursor-pointer"
+            className={`w-full px-4 py-3 flex items-center justify-between gap-2 text-left border-b cursor-pointer ${
+              gardenIsLight
+                ? 'bg-[#F3F1EC]/70 border-[#E6E2DA]'
+                : 'bg-white/[0.05] border-white/12'
+            }`}
           >
-            <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#23211E] min-w-0">
-              <BookOpen className="w-4 h-4 text-[#264962] shrink-0" aria-hidden="true" />
+            <span
+              className={`inline-flex items-center gap-2 text-xs font-semibold min-w-0 ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
+              <BookOpen
+                className={`w-4 h-4 shrink-0 ${
+                  gardenIsLight ? 'text-[#264962]' : 'text-[#8BC4E8]'
+                }`}
+                aria-hidden="true"
+              />
               <span className="truncate">
                 {currentQuestion.passageTitle || 'Reading Passage'}
               </span>
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#264962] shrink-0">
+            <span
+              className={`inline-flex items-center gap-1 text-xs font-medium shrink-0 ${
+                gardenIsLight ? 'text-[#264962]' : 'text-[#8BC4E8]'
+              }`}
+            >
               <span>{mobilePassageOpen ? 'Hide' : 'Read'}</span>
               {mobilePassageOpen ? (
                 <ChevronUp className="w-4 h-4" aria-hidden="true" />
@@ -643,6 +796,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 passageText={currentQuestion.passageText}
                 activeBlank={currentQuestion.highlightText}
                 compact
+                gardenIsLight={gardenIsLight}
               />
             </div>
           )}
@@ -655,12 +809,17 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         {hasPassage && currentQuestion?.passageText && (
           <aside
             aria-label="Reading Passage Panel"
-            className="hidden lg:block lg:col-span-6 rounded-2xl bg-[#FFFEFA] border border-[#E6E2DA] p-6 sticky top-20 max-h-[calc(100vh-116px)] overflow-y-auto"
+            className={`hidden lg:block lg:col-span-6 rounded-2xl border p-6 sticky top-20 max-h-[calc(100vh-116px)] overflow-y-auto ${
+              gardenIsLight
+                ? 'bg-[#FFFEFA]/76 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                : 'bg-[#171219]/72 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+            }`}
           >
             <PassagePane
               passageTitle={currentQuestion.passageTitle}
               passageText={currentQuestion.passageText}
               activeBlank={currentQuestion.highlightText}
+              gardenIsLight={gardenIsLight}
             />
           </aside>
         )}
@@ -668,16 +827,30 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         {/* Question Card Column */}
         <div className={`${hasPassage ? 'lg:col-span-6' : 'lg:col-span-8'} space-y-5`}>
           {currentQuestion && (
-            <article className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-8 space-y-6">
+            <article
+              className={`rounded-2xl border p-5 sm:p-8 space-y-6 transition-colors duration-500 ${
+                gardenIsLight
+                  ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.80)]'
+                  : 'bg-[#171219]/70 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+              }`}
+            >
               {/* Subject + Format / Difficulty metadata & bookmark toggle */}
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5E5952]">
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 text-xs ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                }`}
+              >
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <SubjectBadge subject={currentQuestion.subject} compact={isCdsEnglish} />
                   <DifficultyBadge
                     difficulty={currentQuestion.difficulty}
                     difficultyTier={currentQuestion.difficultyTier}
                   />
-                  <span className="text-[#5E5952] text-[11px] sm:text-xs">
+                  <span
+                    className={`text-[11px] sm:text-xs ${
+                      gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                    }`}
+                  >
                     {formatQuestionMetadataLine(
                       currentFormatLabel,
                       currentQuestion.subtopic,
@@ -705,10 +878,14 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                           ? `Remove bookmark for Question ${currentQuestion.order}`
                           : `Bookmark Question ${currentQuestion.order}`
                       }
-                      className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
                         bookmarkedIds.includes(currentQuestion.id)
-                          ? 'bg-[#F1EEF6] border-[#D7CFE6] text-[#4A3966]'
-                          : 'bg-[#FAF9F6] border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
+                          ? gardenIsLight
+                            ? 'bg-[#F1EEF6] border-[#D7CFE6] text-[#4A3966]'
+                            : 'bg-[#3B2C54]/75 border-[#BDA5E3]/40 text-[#EFE5FC]'
+                          : gardenIsLight
+                            ? 'bg-[#FAF9F6]/80 border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
+                            : 'bg-white/[0.08] border-white/16 text-[#E2D6DA] hover:bg-white/[0.16] hover:text-[#FAF3F4]'
                       }`}
                     >
                       {bookmarkedIds.includes(currentQuestion.id) ? (
@@ -732,6 +909,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 parts={currentQuestion.parts}
                 s1={currentQuestion.s1}
                 s6={currentQuestion.s6}
+                gardenIsLight={gardenIsLight}
               />
 
               {/* Selectable Options A-D */}
@@ -749,17 +927,25 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                       role="radio"
                       aria-checked={selected}
                       onClick={() => handleSelectOption(currentQuestion.id, key)}
-                      className={`w-full text-left min-h-[54px] rounded-xl border px-4 py-3.5 flex items-start gap-3.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#264962] ${
-                        selected
-                          ? 'bg-[#EAF2F7] border-[#264962] text-[#1A3548]'
-                          : 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC] hover:border-[#CFC9BE]'
+                      className={`w-full text-left min-h-[54px] rounded-xl border px-4 py-3.5 flex items-start gap-3.5 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#264962] ${
+                        gardenIsLight
+                          ? selected
+                            ? 'bg-[#EAF2F7]/90 border-[#264962] text-[#1A3548]'
+                            : 'bg-[#FAF9F6]/68 border-[#E6E2DA]/85 text-[#23211E] hover:bg-white/88 hover:border-[#CFC9BE]'
+                          : selected
+                            ? 'bg-[#234157]/75 border-[#8BC4E8] text-[#F2F8FC]'
+                            : 'bg-white/[0.06] border-white/14 text-[#F3ECEF] hover:bg-white/[0.12] hover:border-white/28'
                       }`}
                     >
                       <span
-                        className={`w-7 h-7 rounded-lg font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 ${
-                          selected
-                            ? 'bg-[#264962] text-white'
-                            : 'bg-white border border-[#E6E2DA] text-[#5E5952]'
+                        className={`w-7 h-7 rounded-lg font-mono text-xs font-semibold flex items-center justify-center shrink-0 mt-0.5 border ${
+                          gardenIsLight
+                            ? selected
+                              ? 'bg-[#264962] text-white border-[#264962]'
+                              : 'bg-white/85 border-[#E6E2DA] text-[#5E5952]'
+                            : selected
+                              ? 'bg-[#78B9E0] text-[#0F2433] border-[#78B9E0]'
+                              : 'bg-white/10 border-white/18 text-[#E2D6DA]'
                         }`}
                       >
                         {key}
@@ -773,7 +959,13 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               </div>
 
               {/* Footer Row inside card: Clear Selection + Reference Note */}
-              <div className="pt-4 border-t border-[#F3F1EC] flex flex-wrap items-center justify-between gap-3 text-xs text-[#5E5952]">
+              <div
+                className={`pt-4 border-t flex flex-wrap items-center justify-between gap-3 text-xs ${
+                  gardenIsLight
+                    ? 'border-[#E6E2DA]/70 text-[#5E5952]'
+                    : 'border-white/12 text-[#D6C9CD]'
+                }`}
+              >
                 <span>
                   {isCdsEnglish
                     ? 'Solutions unlock after final submission (+0.833 correct / −0.277 incorrect / 0 unattempted).'
@@ -783,7 +975,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                   <button
                     type="button"
                     onClick={() => handleClearOption(currentQuestion.id)}
-                    className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium text-[#864427] hover:bg-[#F9EFE8] cursor-pointer whitespace-nowrap"
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium cursor-pointer whitespace-nowrap ${
+                      gardenIsLight
+                        ? 'text-[#864427] hover:bg-[#F9EFE8]'
+                        : 'text-[#F2B193] hover:bg-[#5E2D1A]/45'
+                    }`}
                   >
                     Clear selection
                   </button>
@@ -798,14 +994,22 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               type="button"
               onClick={() => handleNavigate(currentIndex - 1)}
               disabled={currentIndex === 0}
-              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-2 cursor-pointer"
+              className={`min-h-[44px] px-5 py-2.5 rounded-xl border text-sm font-medium disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                gardenIsLight
+                  ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 text-[#23211E] hover:bg-white/90'
+                  : 'bg-[#171219]/68 border-white/16 text-[#FAF3F4] hover:bg-[#241B28]/82'
+              }`}
             >
               <ChevronLeft className="w-4 h-4" aria-hidden="true" />
               <span>Previous</span>
             </button>
 
             <div className="flex items-center gap-3">
-              <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+              <span
+                className={`font-mono text-xs tabular-nums ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
+                }`}
+              >
                 {currentIndex + 1} / {questions.length}
               </span>
               <button
@@ -813,9 +1017,16 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 onClick={() => setShowPaletteDrawer(true)}
                 className={`${
                   hasPassage ? '' : 'lg:hidden'
-                } min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-mono font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer tabular-nums`}
+                } min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-mono font-medium inline-flex items-center gap-1.5 cursor-pointer tabular-nums transition-colors ${
+                  gardenIsLight
+                    ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 text-[#23211E] hover:bg-white/90'
+                    : 'bg-[#171219]/68 border-white/16 text-[#FAF3F4] hover:bg-[#241B28]/82'
+                }`}
               >
-                <Grid className="w-3.5 h-3.5 text-[#5E5952]" aria-hidden="true" />
+                <Grid
+                  className={`w-3.5 h-3.5 ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}
+                  aria-hidden="true"
+                />
                 <span>
                   Palette ({attemptedCount}/{questions.length})
                 </span>
@@ -826,7 +1037,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleNavigate(currentIndex + 1)}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#23211E] text-white text-sm font-medium hover:bg-[#3A3732] inline-flex items-center gap-2 cursor-pointer"
+                className={`min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-medium inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                  gardenIsLight
+                    ? 'bg-[#23211E] text-white hover:bg-[#3A3732]'
+                    : 'bg-[#FAF3F4] text-[#171219] hover:bg-white'
+                }`}
               >
                 <span>Next Question</span>
                 <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -846,12 +1061,26 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
         {/* Desktop Question Palette Sidebar (standard mode when reading pane is not active) */}
         {!hasPassage && (
-          <aside className="hidden lg:block lg:col-span-4 rounded-2xl bg-white border border-[#E6E2DA] p-6 space-y-5 sticky top-20">
+          <aside
+            className={`hidden lg:block lg:col-span-4 rounded-2xl border p-6 space-y-5 sticky top-20 transition-colors duration-500 ${
+              gardenIsLight
+                ? 'bg-[#FAF9F6]/70 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                : 'bg-[#171219]/74 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+            }`}
+          >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold text-[#23211E]">
+              <h2
+                className={`font-display text-base font-semibold ${
+                  gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                }`}
+              >
                 Question Palette
               </h2>
-              <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+              <span
+                className={`font-mono text-xs tabular-nums ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                }`}
+              >
                 {attemptedCount}/{questions.length} answered
               </span>
             </div>
@@ -861,11 +1090,17 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 const isCurrent = idx === currentIndex;
                 const isAttempted = Boolean(answers[q.id]);
 
-                let btnStyle = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC]';
+                let btnStyle = gardenIsLight
+                  ? 'bg-[#FAF9F6]/72 text-[#5E5952] border-[#E6E2DA]/85 hover:bg-white/90'
+                  : 'bg-white/[0.06] text-[#DDD2D5] border-white/14 hover:bg-white/[0.14]';
                 if (isCurrent) {
-                  btnStyle = 'bg-[#23211E] text-white border-[#23211E]';
+                  btnStyle = gardenIsLight
+                    ? 'bg-[#23211E] text-white border-[#23211E]'
+                    : 'bg-[#FAF3F4] text-[#171219] border-[#FAF3F4] font-semibold';
                 } else if (isAttempted) {
-                  btnStyle = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
+                  btnStyle = gardenIsLight
+                    ? 'bg-[#EBF2EC]/90 text-[#254D34] border-[#C8DACB] font-semibold'
+                    : 'bg-[#1B3826]/78 text-[#B4E8C5] border-[#7FB692]/38 font-semibold';
                 }
 
                 return (
@@ -876,7 +1111,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                     aria-label={`Go to Question ${idx + 1}, ${
                       isAttempted ? 'Attempted' : 'Unanswered'
                     }`}
-                    className={`h-10 rounded-xl border font-mono text-xs tabular-nums flex items-center justify-center cursor-pointer ${btnStyle}`}
+                    className={`h-10 rounded-xl border font-mono text-xs tabular-nums flex items-center justify-center cursor-pointer transition-colors ${btnStyle}`}
                   >
                     {idx + 1}
                   </button>
@@ -885,28 +1120,70 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             </div>
 
             {/* Explicit Legend */}
-            <div className="pt-3 border-t border-[#F3F1EC] space-y-2 text-xs text-[#5E5952]">
+            <div
+              className={`pt-3 border-t space-y-2 text-xs ${
+                gardenIsLight
+                  ? 'border-[#E6E2DA]/70 text-[#5E5952]'
+                  : 'border-white/12 text-[#D6C9CD]'
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-2">
-                  <span className="w-3.5 h-3.5 rounded bg-[#EBF2EC] border border-[#C8DACB]" />
+                  <span
+                    className={`w-3.5 h-3.5 rounded border ${
+                      gardenIsLight
+                        ? 'bg-[#EBF2EC] border-[#C8DACB]'
+                        : 'bg-[#1B3826]/78 border-[#7FB692]/40'
+                    }`}
+                  />
                   <span>Attempted</span>
                 </span>
-                <span className="font-mono tabular-nums text-[#23211E]">{attemptedCount}</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  {attemptedCount}
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-2">
-                  <span className="w-3.5 h-3.5 rounded bg-[#FAF9F6] border border-[#E6E2DA]" />
+                  <span
+                    className={`w-3.5 h-3.5 rounded border ${
+                      gardenIsLight
+                        ? 'bg-[#FAF9F6] border-[#E6E2DA]'
+                        : 'bg-white/[0.06] border-white/16'
+                    }`}
+                  />
                   <span>Unanswered</span>
                 </span>
-                <span className="font-mono tabular-nums text-[#23211E]">{unansweredCount}</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  {unansweredCount}
+                </span>
               </div>
             </div>
 
             {/* Marking / Structure Reference */}
-            <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
+            <div
+              className={`pt-3 border-t text-xs space-y-1 ${
+                gardenIsLight
+                  ? 'border-[#E6E2DA]/70 text-[#5E5952]'
+                  : 'border-white/12 text-[#D6C9CD]'
+              }`}
+            >
               {isCdsEnglish ? (
                 <>
-                  <p className="font-medium text-[#23211E]">Official CDS English Scoring</p>
+                  <p
+                    className={`font-medium ${
+                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                    }`}
+                  >
+                    Official CDS English Scoring
+                  </p>
                   <p className="font-mono text-[11px] tabular-nums">
                     +0.833 correct · −0.277 wrong · 0 skipped
                   </p>
@@ -916,7 +1193,13 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 </>
               ) : (
                 <>
-                  <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
+                  <p
+                    className={`font-medium ${
+                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                    }`}
+                  >
+                    Daily Difficulty Progression
+                  </p>
                   <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
                   <p className="font-mono text-[11px] tabular-nums">
                     Q13–17 Advanced · Q18–20 Challenging
@@ -929,12 +1212,22 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       </div>
 
       {/* Mobile Compact Bottom Quiz Bar (<= 58px height for 15% sticky budget) */}
-      <div className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] bg-white/95 backdrop-blur border-t border-[#E6E2DA] px-3 flex items-center justify-between gap-2">
+      <div
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] border-t px-3 flex items-center justify-between gap-2 ${
+          gardenIsLight
+            ? 'bg-[#FAF9F6]/88 border-[#E6E2DA]/85'
+            : 'bg-[#171219]/88 border-white/15'
+        }`}
+      >
         <button
           type="button"
           onClick={() => handleNavigate(currentIndex - 1)}
           disabled={currentIndex === 0}
-          className="min-h-[44px] px-3.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs font-medium text-[#23211E] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer ${
+            gardenIsLight
+              ? 'border-[#E6E2DA] bg-white/80 text-[#23211E]'
+              : 'border-white/16 bg-white/10 text-[#FAF3F4]'
+          }`}
         >
           <ChevronLeft className="w-4 h-4" aria-hidden="true" />
           <span>Prev</span>
@@ -943,9 +1236,16 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         <button
           type="button"
           onClick={() => setShowPaletteDrawer(true)}
-          className="min-h-[44px] px-3.5 rounded-xl border border-[#E6E2DA] bg-white text-xs font-mono font-medium text-[#23211E] tabular-nums inline-flex items-center gap-1.5 cursor-pointer"
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-mono font-medium tabular-nums inline-flex items-center gap-1.5 cursor-pointer ${
+            gardenIsLight
+              ? 'border-[#E6E2DA] bg-white/85 text-[#23211E]'
+              : 'border-white/16 bg-white/10 text-[#FAF3F4]'
+          }`}
         >
-          <Grid className="w-4 h-4 text-[#5E5952]" aria-hidden="true" />
+          <Grid
+            className={`w-4 h-4 ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}
+            aria-hidden="true"
+          />
           <span>
             Palette ({attemptedCount}/{questions.length})
           </span>
@@ -955,7 +1255,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           <button
             type="button"
             onClick={() => handleNavigate(currentIndex + 1)}
-            className="min-h-[44px] px-4 rounded-xl bg-[#23211E] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+            className={`min-h-[44px] px-4 rounded-xl text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+              gardenIsLight ? 'bg-[#23211E] text-white' : 'bg-[#FAF3F4] text-[#171219]'
+            }`}
           >
             <span>Next</span>
             <ChevronRight className="w-4 h-4" aria-hidden="true" />
@@ -974,7 +1276,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       {/* Responsive Question Palette Sheet (Mobile) / Slide-Over Drawer (Tablet + Desktop Split-View) */}
       {showPaletteDrawer && (
         <div
-          className={`fixed inset-0 z-50 bg-black/40 flex items-end justify-center md:items-stretch md:justify-end ${
+          className={`fixed inset-0 z-50 bg-black/45 flex items-end justify-center md:items-stretch md:justify-end ${
             hasPassage ? '' : 'lg:hidden'
           }`}
           role="dialog"
@@ -984,13 +1286,27 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             if (e.target === e.currentTarget) setShowPaletteDrawer(false);
           }}
         >
-          <div className="w-full md:w-[360px] bg-white rounded-t-3xl md:rounded-none md:rounded-l-2xl p-5 sm:p-6 pb-7 space-y-5 max-h-[82vh] md:max-h-full md:h-full overflow-y-auto shadow-2xl">
+          <div
+            className={`w-full md:w-[360px] border rounded-t-3xl md:rounded-none md:rounded-l-2xl p-5 sm:p-6 pb-7 space-y-5 max-h-[82vh] md:max-h-full md:h-full overflow-y-auto shadow-2xl ${
+              gardenIsLight
+                ? 'bg-[#FAF9F6]/94 border-[#E6E2DA] text-[#23211E]'
+                : 'bg-[#1B151E]/94 border-white/16 text-[#FAF3F4]'
+            }`}
+          >
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-lg font-semibold text-[#23211E]">
+                <h2
+                  className={`font-display text-lg font-semibold ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
                   Question Palette
                 </h2>
-                <p className="text-xs text-[#5E5952] font-mono tabular-nums">
+                <p
+                  className={`text-xs font-mono tabular-nums ${
+                    gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                  }`}
+                >
                   {attemptedCount} Attempted · {unansweredCount} Unanswered
                 </p>
               </div>
@@ -998,7 +1314,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 type="button"
                 onClick={() => setShowPaletteDrawer(false)}
                 aria-label="Close question palette"
-                className="min-h-[44px] min-w-[44px] rounded-xl border border-[#E6E2DA] flex items-center justify-center text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer"
+                className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center cursor-pointer ${
+                  gardenIsLight
+                    ? 'border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC]'
+                    : 'border-white/18 text-[#FAF3F4] hover:bg-white/12'
+                }`}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1008,10 +1328,18 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               {questions.map((q, idx) => {
                 const isCurrent = idx === currentIndex;
                 const isAttempted = Boolean(answers[q.id]);
-                let cls = 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC]';
-                if (isCurrent) cls = 'bg-[#23211E] text-white border-[#23211E]';
-                else if (isAttempted)
-                  cls = 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold';
+                let cls = gardenIsLight
+                  ? 'bg-[#FAF9F6] text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC]'
+                  : 'bg-white/[0.06] text-[#DDD2D5] border-white/14 hover:bg-white/[0.14]';
+                if (isCurrent) {
+                  cls = gardenIsLight
+                    ? 'bg-[#23211E] text-white border-[#23211E]'
+                    : 'bg-[#FAF3F4] text-[#171219] border-[#FAF3F4] font-semibold';
+                } else if (isAttempted) {
+                  cls = gardenIsLight
+                    ? 'bg-[#EBF2EC] text-[#254D34] border-[#C8DACB] font-semibold'
+                    : 'bg-[#1B3826]/78 text-[#B4E8C5] border-[#7FB692]/38 font-semibold';
+                }
 
                 return (
                   <button
@@ -1029,34 +1357,82 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               })}
             </div>
 
-            <div className="pt-4 border-t border-[#F3F1EC] space-y-2 text-xs text-[#5E5952]">
+            <div
+              className={`pt-4 border-t space-y-2 text-xs ${
+                gardenIsLight
+                  ? 'border-[#E6E2DA]/70 text-[#5E5952]'
+                  : 'border-white/12 text-[#D6C9CD]'
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-2">
-                  <span className="w-3.5 h-3.5 rounded bg-[#EBF2EC] border border-[#C8DACB]" />
+                  <span
+                    className={`w-3.5 h-3.5 rounded border ${
+                      gardenIsLight
+                        ? 'bg-[#EBF2EC] border-[#C8DACB]'
+                        : 'bg-[#1B3826]/78 border-[#7FB692]/40'
+                    }`}
+                  />
                   <span>Attempted</span>
                 </span>
-                <span className="font-mono tabular-nums text-[#23211E]">{attemptedCount}</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  {attemptedCount}
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-2">
-                  <span className="w-3.5 h-3.5 rounded bg-[#FAF9F6] border border-[#E6E2DA]" />
+                  <span
+                    className={`w-3.5 h-3.5 rounded border ${
+                      gardenIsLight
+                        ? 'bg-[#FAF9F6] border-[#E6E2DA]'
+                        : 'bg-white/[0.06] border-white/16'
+                    }`}
+                  />
                   <span>Unanswered</span>
                 </span>
-                <span className="font-mono tabular-nums text-[#23211E]">{unansweredCount}</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  {unansweredCount}
+                </span>
               </div>
             </div>
 
-            <div className="pt-3 border-t border-[#F3F1EC] text-xs text-[#5E5952] space-y-1">
+            <div
+              className={`pt-3 border-t text-xs space-y-1 ${
+                gardenIsLight
+                  ? 'border-[#E6E2DA]/70 text-[#5E5952]'
+                  : 'border-white/12 text-[#D6C9CD]'
+              }`}
+            >
               {isCdsEnglish ? (
                 <>
-                  <p className="font-medium text-[#23211E]">Official CDS English Scoring</p>
+                  <p
+                    className={`font-medium ${
+                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                    }`}
+                  >
+                    Official CDS English Scoring
+                  </p>
                   <p className="font-mono text-[11px] tabular-nums">
                     +0.833 correct · −0.277 wrong · 0 skipped
                   </p>
                 </>
               ) : (
                 <>
-                  <p className="font-medium text-[#23211E]">Daily Difficulty Progression</p>
+                  <p
+                    className={`font-medium ${
+                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                    }`}
+                  >
+                    Daily Difficulty Progression
+                  </p>
                   <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
                   <p className="font-mono text-[11px] tabular-nums">
                     Q13–17 Advanced · Q18–20 Challenging
@@ -1071,20 +1447,28 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       {/* Confirmation Before Final Submission Modal */}
       {showConfirmModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="submit-confirm-title"
         >
-          <div className="max-w-md w-full rounded-2xl bg-white border border-[#E6E2DA] p-6 sm:p-7 space-y-5 shadow-xl">
+          <div
+            className={`max-w-md w-full rounded-2xl border p-6 sm:p-7 space-y-5 shadow-xl ${
+              gardenIsLight
+                ? 'bg-[#FAF9F6]/94 border-[#E6E2DA]'
+                : 'bg-[#1B151E]/94 border-white/16'
+            }`}
+          >
             <div className="space-y-1.5">
               <h2
                 id="submit-confirm-title"
-                className="font-display text-xl font-semibold text-[#23211E]"
+                className={`font-display text-xl font-semibold ${
+                  gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                }`}
               >
                 Submit {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Test?
               </h2>
-              <p className="text-sm text-[#5E5952]">
+              <p className={`text-sm ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}>
                 {isCdsEnglish
                   ? 'Your responses will be server-scored using the official UPSC CDS English marking rule and projected to the 100-mark paper scale.'
                   : 'Your responses will be graded on the server using the official UPSC CAPF Paper-I marking scheme.'}
@@ -1092,22 +1476,58 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-center">
-              <div className="rounded-xl bg-[#EBF2EC] p-3.5">
-                <p className="text-xs text-[#254D34]">Attempted</p>
-                <p className="font-mono text-2xl font-semibold text-[#254D34] tabular-nums">
+              <div
+                className={`rounded-xl p-3.5 border ${
+                  gardenIsLight
+                    ? 'bg-[#EBF2EC] border-[#C8DACB]'
+                    : 'bg-[#1B3826]/75 border-[#7FB692]/35'
+                }`}
+              >
+                <p className={`text-xs ${gardenIsLight ? 'text-[#254D34]' : 'text-[#B4E8C5]'}`}>
+                  Attempted
+                </p>
+                <p
+                  className={`font-mono text-2xl font-semibold tabular-nums ${
+                    gardenIsLight ? 'text-[#254D34]' : 'text-[#E3F7EA]'
+                  }`}
+                >
                   {attemptedCount}
                 </p>
               </div>
-              <div className="rounded-xl bg-[#F3F1EC] p-3.5">
-                <p className="text-xs text-[#5E5952]">Unanswered</p>
-                <p className="font-mono text-2xl font-semibold text-[#23211E] tabular-nums">
+              <div
+                className={`rounded-xl p-3.5 border ${
+                  gardenIsLight
+                    ? 'bg-[#F3F1EC] border-[#E6E2DA]'
+                    : 'bg-white/[0.06] border-white/14'
+                }`}
+              >
+                <p className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}>
+                  Unanswered
+                </p>
+                <p
+                  className={`font-mono text-2xl font-semibold tabular-nums ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
                   {unansweredCount}
                 </p>
               </div>
             </div>
 
-            <div className="rounded-xl bg-[#FAF9F6] border border-[#E6E2DA] p-3.5 text-xs text-[#5E5952] leading-relaxed">
-              <span className="font-semibold text-[#23211E]">Scoring Rule: </span>
+            <div
+              className={`rounded-xl border p-3.5 text-xs leading-relaxed ${
+                gardenIsLight
+                  ? 'bg-[#FAF9F6] border-[#E6E2DA] text-[#5E5952]'
+                  : 'bg-white/[0.04] border-white/14 text-[#DDD2D5]'
+              }`}
+            >
+              <span
+                className={`font-semibold ${
+                  gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                }`}
+              >
+                Scoring Rule:{' '}
+              </span>
               {isCdsEnglish
                 ? '+0.833 (+100/120) marks per correct answer, −0.277 (−1/3rd) penalty per incorrect answer, and 0 marks for unattempted questions. Max 16.67 per 20-question session (projected / 100).'
                 : '+2.00 marks per correct answer, −0.67 (1/3rd) penalty per incorrect answer, and 0 marks for unattempted questions.'}
@@ -1124,7 +1544,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 type="button"
                 onClick={() => setShowConfirmModal(false)}
                 disabled={submitting}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer"
+                className={`min-h-[44px] px-4 py-2 rounded-xl border text-sm font-medium cursor-pointer ${
+                  gardenIsLight
+                    ? 'bg-white border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC]'
+                    : 'bg-white/10 border-white/18 text-[#FAF3F4] hover:bg-white/18'
+                }`}
               >
                 Keep Reviewing
               </button>

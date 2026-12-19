@@ -156,8 +156,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       <section
         className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 transition-colors duration-500 ${
           gardenIsLight
-            ? 'bg-[#FAF9F6]/76 border-[#E6E2DA]/85'
-            : 'bg-[#171219]/88 sm:bg-[#171219]/68 border-white/15'
+            ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+            : 'bg-[#171219]/82 sm:bg-[#171219]/64 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
         }`}
       >
         <div
@@ -409,8 +409,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   }}
                   className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     isSelected
-                      ? 'bg-[#264962] text-white border-[#264962]'
-                      : 'bg-white text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC] hover:text-[#23211E]'
+                      ? 'bg-[#264962] text-white border-[#264962] shadow-sm'
+                      : gardenIsLight
+                        ? 'bg-[#FAF9F6]/68 text-[#4F4A44] border-[#E6E2DA]/85 hover:bg-white/88 hover:text-[#23211E]'
+                        : 'bg-[#171219]/62 text-[#E6DCE0] border-white/15 hover:bg-[#231B26]/78 hover:text-[#FAF3F4]'
                   }`}
                 >
                   <span>{blk.label}</span>
@@ -419,19 +421,50 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             })}
           </div>
 
-          <div className="rounded-2xl bg-white border border-[#E6E2DA] px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div
+            className={`rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors duration-500 ${
+              gardenIsLight
+                ? 'bg-[#FAF9F6]/68 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                : 'bg-[#171219]/76 sm:bg-[#171219]/66 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+            }`}
+          >
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold bg-[#EAF2F7] text-[#264962] border-[#C9DCE8]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#264962]" aria-hidden="true" />
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                    gardenIsLight
+                      ? 'bg-[#EAF2F7] text-[#264962] border-[#C9DCE8]'
+                      : 'bg-[#234157]/75 text-[#E5F2FA] border-[#8BC4E8]/35'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      gardenIsLight ? 'bg-[#264962]' : 'bg-[#8BC4E8]'
+                    }`}
+                    aria-hidden="true"
+                  />
                   <span>UPSC CDS · English</span>
                 </span>
-                <span className="font-mono text-[11px] text-[#5E5952] tabular-nums">
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                  }`}
+                >
                   120 Qs / 100 Marks · +0.833 correct · −0.277 incorrect · 20 Qs/Day
                 </span>
               </div>
-              <p className="text-xs text-[#5E5952] leading-relaxed hidden sm:block">
-                <span className="font-medium text-[#23211E]">Block coverage: </span>
+              <p
+                className={`text-xs leading-relaxed hidden sm:block ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                }`}
+              >
+                <span
+                  className={`font-medium ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  Block coverage:{' '}
+                </span>
                 {activeCdsBlockMeta.scopeText}
               </p>
             </div>
@@ -462,7 +495,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     isSelected
                       ? subj.activeTabClass
-                      : 'bg-white text-[#5E5952] border-[#E6E2DA] hover:bg-[#F3F1EC] hover:text-[#23211E]'
+                      : gardenIsLight
+                        ? 'bg-[#FAF9F6]/68 text-[#4F4A44] border-[#E6E2DA]/85 hover:bg-white/88 hover:text-[#23211E]'
+                        : 'bg-[#171219]/62 text-[#E6DCE0] border-white/15 hover:bg-[#231B26]/78 hover:text-[#FAF3F4]'
                   }`}
                 >
                   <span
@@ -474,7 +509,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   <span>{subj.shortName}</span>
                   <span
                     className={`font-mono text-[11px] tabular-nums ${
-                      isSelected ? 'text-white' : 'text-[#5F5A54]'
+                      isSelected
+                        ? 'text-white'
+                        : gardenIsLight
+                          ? 'text-[#5F5A54]'
+                          : 'text-[#CFC3C7]'
                     }`}
                   >
                     {completed}/50
@@ -485,7 +524,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
 
           {/* Active Subject Syllabus Scope Strip */}
-          <div className="rounded-2xl bg-white border border-[#E6E2DA] px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div
+            className={`rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors duration-500 ${
+              gardenIsLight
+                ? 'bg-[#FAF9F6]/68 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                : 'bg-[#171219]/76 sm:bg-[#171219]/66 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+            }`}
+          >
             <div className="min-w-0 space-y-0.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span
@@ -497,12 +542,26 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   />
                   <span>{activeSubjectMeta.name}</span>
                 </span>
-                <span className="font-mono text-[11px] text-[#5E5952] tabular-nums">
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                  }`}
+                >
                   50 Days × 20 Qs · Days 1–40 Topic-Wise · Days 41–50 Full Revision
                 </span>
               </div>
-              <p className="text-xs text-[#5E5952] leading-relaxed hidden sm:block">
-                <span className="font-medium text-[#23211E]">Syllabus scope: </span>
+              <p
+                className={`text-xs leading-relaxed hidden sm:block ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                }`}
+              >
+                <span
+                  className={`font-medium ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  Syllabus scope:{' '}
+                </span>
                 {activeSubjectMeta.subtopics.join(' · ')}
               </p>
             </div>
@@ -515,8 +574,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         <div
           className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 transition-colors duration-500 ${
             gardenIsLight
-              ? 'bg-[#FAF9F6]/74 border-[#E6E2DA]/80'
-              : 'bg-[#171219]/84 sm:bg-[#171219]/68 border-white/15'
+              ? 'bg-[#FAF9F6]/68 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+              : 'bg-[#171219]/74 sm:bg-[#171219]/62 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
           }`}
         >
           <div className="min-w-0">
@@ -542,7 +601,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
           {/* Clean Status Filter Tabs */}
           <div
-            className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA] shrink-0 max-w-full"
+            className={`flex flex-wrap sm:inline-flex items-center gap-1 p-1 rounded-xl border shrink-0 max-w-full ${
+              gardenIsLight
+                ? 'bg-[#EFECE5]/75 border-[#E6E2DA]/80'
+                : 'bg-[#120E14]/62 border-white/14'
+            }`}
             role="tablist"
             aria-label="Filter study days"
           >
@@ -560,10 +623,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 role="tab"
                 aria-selected={filter === tab.id}
                 onClick={() => setFilter(tab.id)}
-                className={`min-h-[34px] sm:min-h-[36px] px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] sm:min-h-[36px] px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   filter === tab.id
-                    ? 'bg-white text-[#23211E] shadow-xs'
-                    : 'text-[#5E5952] hover:text-[#23211E]'
+                    ? gardenIsLight
+                      ? 'bg-white text-[#23211E] shadow-xs'
+                      : 'bg-white/16 text-[#FAF3F4] border border-white/18'
+                    : gardenIsLight
+                      ? 'text-[#5E5952] hover:text-[#23211E]'
+                      : 'text-[#D8CCD0] hover:text-[#FAF3F4]'
                 }`}
               >
                 {tab.label}
@@ -581,22 +648,52 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {Array.from({ length: 10 }, (_, idx) => (
               <div
                 key={idx}
-                className="rounded-2xl border border-[#E6E2DA] bg-white/70 p-4 min-h-[146px] flex flex-col justify-between"
+                className={`rounded-2xl border p-4 min-h-[146px] flex flex-col justify-between ${
+                  gardenIsLight
+                    ? 'border-[#E6E2DA]/80 bg-[#FAF9F6]/58'
+                    : 'border-white/14 bg-[#171219]/54'
+                }`}
               >
                 <div className="space-y-2">
-                  <div className="h-3.5 w-14 rounded bg-[#EFECE5]" />
-                  <div className="h-3 w-4/5 rounded bg-[#F3F1EC]" />
+                  <div
+                    className={`h-3.5 w-14 rounded ${
+                      gardenIsLight ? 'bg-[#EFECE5]/80' : 'bg-white/12'
+                    }`}
+                  />
+                  <div
+                    className={`h-3 w-4/5 rounded ${
+                      gardenIsLight ? 'bg-[#F3F1EC]/75' : 'bg-white/8'
+                    }`}
+                  />
                 </div>
-                <div className="h-3 w-1/2 rounded bg-[#F3F1EC]" />
+                <div
+                  className={`h-3 w-1/2 rounded ${
+                    gardenIsLight ? 'bg-[#F3F1EC]/75' : 'bg-white/8'
+                  }`}
+                />
               </div>
             ))}
           </div>
         ) : filteredBlueprints.length === 0 ? (
-          <div className="rounded-2xl bg-white border border-[#E6E2DA] p-10 text-center space-y-2">
-            <p className="text-sm font-medium text-[#23211E]">
+          <div
+            className={`rounded-2xl border p-10 text-center space-y-2 ${
+              gardenIsLight
+                ? 'bg-[#FAF9F6]/70 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                : 'bg-[#171219]/64 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+            }`}
+          >
+            <p
+              className={`text-sm font-medium ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
               No {activeSubjectMeta.shortName} days match this filter yet.
             </p>
-            <p className="text-xs text-[#5E5952]">
+            <p
+              className={`text-xs ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
               Switch back to “All” to browse all daily 20-question sessions for{' '}
               {activeSubjectMeta.name}.
             </p>
@@ -607,16 +704,21 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               const summary = subjectDaySummaries[bp.day];
               const status = summary?.status ?? 'Not started';
 
-              let cardClasses =
-                'bg-white border-[#E6E2DA] hover:border-[#254D34]/40 hover:bg-[#FCFBF8]';
-              let statusTextClass = 'text-[#5E5952]';
+              let cardClasses = gardenIsLight
+                ? 'bg-[#FAF9F6]/62 border-[#E6E2DA]/85 hover:bg-[#FAF9F6]/82 hover:border-[#254D34]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)]'
+                : 'bg-[#171219]/70 border-white/15 hover:bg-[#221A26]/80 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]';
+              let statusTextClass = gardenIsLight ? 'text-[#5E5952]' : 'text-[#D8CCD0]';
 
               if (status === 'Completed') {
-                cardClasses = 'bg-[#EBF2EC] border-[#C8DACB] hover:border-[#254D34]/50';
-                statusTextClass = 'text-[#254D34]';
+                cardClasses = gardenIsLight
+                  ? 'bg-[#EBF2EC]/74 border-[#B8D0BC]/85 hover:bg-[#EBF2EC]/90 hover:border-[#254D34]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                  : 'bg-[#14261C]/68 border-[#7FB692]/35 hover:bg-[#1A3325]/82 hover:border-[#A8DFBA]/55 shadow-[inset_0_1px_0_rgba(168,223,186,0.14)]';
+                statusTextClass = gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]';
               } else if (status === 'In progress') {
-                cardClasses = 'bg-[#F1EEF6] border-[#D7CFE6] hover:border-[#4A3966]/50';
-                statusTextClass = 'text-[#4A3966]';
+                cardClasses = gardenIsLight
+                  ? 'bg-[#F1EEF6]/74 border-[#CFC5E3]/85 hover:bg-[#F1EEF6]/90 hover:border-[#4A3966]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                  : 'bg-[#211A30]/68 border-[#BDA5E3]/35 hover:bg-[#2B223D]/82 hover:border-[#D4C0F2]/55 shadow-[inset_0_1px_0_rgba(212,192,242,0.14)]';
+                statusTextClass = gardenIsLight ? 'text-[#4A3966]' : 'text-[#DFCCF7]';
               }
 
               const cdsSpec = isCds ? CDS_DAY_PLAN_MAP.get(bp.day) : undefined;
@@ -636,15 +738,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-sm font-semibold text-[#23211E] tabular-nums">
+                      <span
+                        className={`font-mono text-sm font-semibold tabular-nums ${
+                          gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                        }`}
+                      >
                         Day {String(bp.day).padStart(2, '0')}
                       </span>
-                      <span className="font-mono text-[11px] text-[#5E5952] tabular-nums">
+                      <span
+                        className={`font-mono text-[11px] tabular-nums ${
+                          gardenIsLight ? 'text-[#5E5952]' : 'text-[#D8CCD0]'
+                        }`}
+                      >
                         20 Qs
                       </span>
                     </div>
 
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-[#5E5952] max-w-full">
+                    <div
+                      className={`inline-flex items-center gap-1.5 text-[10px] font-semibold max-w-full ${
+                        gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                      }`}
+                    >
                       <span
                         className={`h-1.5 w-1.5 rounded-full shrink-0 ${activeSubjectMeta.dotClass}`}
                         aria-hidden="true"
@@ -652,12 +766,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       <span className="truncate">{phaseLabel}</span>
                     </div>
 
-                    <p className="text-xs font-medium text-[#23211E] line-clamp-2 leading-snug">
+                    <p
+                      className={`text-xs font-medium line-clamp-2 leading-snug ${
+                        gardenIsLight ? 'text-[#23211E]' : 'text-[#F3ECEF]'
+                      }`}
+                    >
                       {bp.title}
                     </p>
                   </div>
 
-                  <div className="pt-2.5 mt-2 border-t border-black/5 space-y-1">
+                  <div
+                    className={`pt-2.5 mt-2 border-t space-y-1 ${
+                      gardenIsLight ? 'border-black/5' : 'border-white/12'
+                    }`}
+                  >
                     {status === 'Completed' && summary?.latestAttempt ? (
                       <div className="space-y-0.5">
                         <div
@@ -666,10 +788,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>Completed</span>
                         </div>
-                        <p className="font-mono text-[11px] text-[#23211E] tabular-nums">
+                        <p
+                          className={`font-mono text-[11px] tabular-nums ${
+                            gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                          }`}
+                        >
                           {summary.latestAttempt.score.toFixed(isCds ? 2 : 1)}/
                           {summary.latestAttempt.maxScore}{' '}
-                          <span className="text-[#5E5952]">·</span>{' '}
+                          <span className={gardenIsLight ? 'text-[#5E5952]' : 'text-[#CFC3C7]'}>
+                            ·
+                          </span>{' '}
                           {isCds
                             ? `${(
                                 summary.latestAttempt.projectedPaperScore ??
@@ -678,7 +806,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                             : `${summary.latestAttempt.accuracyPct}%`}
                         </p>
                         {summary.attemptCount > 1 && (
-                          <p className="text-[10px] text-[#5E5952]">
+                          <p
+                            className={`text-[10px] ${
+                              gardenIsLight ? 'text-[#5E5952]' : 'text-[#D8CCD0]'
+                            }`}
+                          >
                             {summary.attemptCount} attempts · Best{' '}
                             {summary.bestScore?.toFixed(isCds ? 2 : 1)}
                           </p>
@@ -692,7 +824,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>In progress</span>
                         </div>
-                        <p className="font-mono text-[11px] text-[#4A3966] tabular-nums">
+                        <p
+                          className={`font-mono text-[11px] tabular-nums ${
+                            gardenIsLight ? 'text-[#4A3966]' : 'text-[#E8DCF8]'
+                          }`}
+                        >
                           {summary?.draftAnsweredCount ?? 0}/20 answered
                         </p>
                       </div>
@@ -701,7 +837,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         className={`flex items-center gap-1.5 text-[11px] font-medium ${statusTextClass}`}
                       >
                         <Sparkles
-                          className="w-3.5 h-3.5 shrink-0 text-[#878178]"
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            gardenIsLight ? 'text-[#756F67]' : 'text-[#C9BFC3]'
+                          }`}
                           aria-hidden="true"
                         />
                         <span>Not started</span>
