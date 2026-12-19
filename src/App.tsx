@@ -18,10 +18,20 @@ import { auth, browserPopupRedirectResolver, googleAuthProvider } from './lib/fi
 import { classifyFirebaseAuthError } from './lib/authErrors';
 import {
   fetchDaySession,
+  fetchGardenPreset,
   fetchSessionBlueprints,
   gradeDayQuiz,
   reviewHistoricalDayQuiz,
 } from './lib/apiClient';
+import {
+  GARDEN_SPECIES,
+  GARDEN_THEMES,
+  buildDailyGardenPreset,
+  type GardenPresetResponse,
+  type GardenSpeciesId,
+  type GardenThemeId,
+} from './lib/asciiGarden';
+import { GardenSoundEngine } from './lib/gardenAudio';
 import { makeSessionKey } from './data/subjectCurricula';
 import { PAPER_ONE_SUBJECTS } from './data/subjects';
 import {
@@ -33,8 +43,11 @@ import {
   toggleMasteredInExtras,
 } from './lib/mistakesLogic';
 import {
+  EMPTY_STUDY_EXTRAS,
   buildWorkspaceScopeKey,
   classifyAuthTransition,
+  clearAllSessionBrowserStorage,
+  filterMigratableGuestData,
   isSessionWriteAllowed,
   shouldResetActiveWorkspace,
 } from './lib/sessionIsolation';
@@ -64,6 +77,8 @@ import type {
   StudyExtrasState,
 } from './types/quiz';
 import { CalendarView } from './components/CalendarView';
+import { AsciiTreeBackground } from './components/AsciiTreeBackground';
+import { GardenAmbianceControl } from './components/GardenAmbianceControl';
 
 const QuizSessionView = lazy(() =>
   import('./components/QuizSessionView').then((m) => ({ default: m.QuizSessionView }))
@@ -87,8 +102,53 @@ type AppTab = 'calendar' | 'practice' | 'progress' | 'mistakes';
 const ACTIVE_EXAM_STORAGE_KEY = 'knowmetry_active_exam_v1';
 const ACTIVE_CAPF_PAPER_STORAGE_KEY = 'knowmetry_active_capf_paper_v1';
 const ACTIVE_SUBJECT_STORAGE_KEY = 'knowmetry_active_subject_v1';
+const GARDEN_PREFS_STORAGE_KEY = 'knowmetry_garden_prefs_v1';
 const PAPER_TWO_STORAGE_PREFIX = 'knowmetry_capf_p2_v1:';
 const VALID_SUBJECT_SET = new Set<string>(PAPER_ONE_SUBJECTS.map((s) => s.slug));
+
+function loadStoredGardenPrefs(): {
+  theme?: GardenThemeId;
+  species?: GardenSpeciesId;
+  seed?: number;
+} {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(GARDEN_PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: { theme?: GardenThemeId; species?: GardenSpeciesId; seed?: number } = {};
+    if (typeof parsed.theme === 'string' && parsed.theme in GARDEN_THEMES) {
+      out.theme = parsed.theme as GardenThemeId;
+    }
+    if (typeof parsed.species === 'string' && parsed.species in GARDEN_SPECIES) {
+      out.species = parsed.species as GardenSpeciesId;
+    }
+    if (
+      typeof parsed.seed === 'number' &&
+      Number.isInteger(parsed.seed) &&
+      parsed.seed >= 100000 &&
+      parsed.seed <= 999999
+    ) {
+      out.seed = parsed.seed;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredGardenPrefs(prefs: {
+  theme: GardenThemeId;
+  species: GardenSpeciesId;
+  seed: number;
+}): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(GARDEN_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
 
 function clearPaperTwoStorage(ownerUid?: string | null): void {
   try {
@@ -188,6 +248,7 @@ export default function App() {
   const authEpochRef = useRef(0);
   const activeUidRef = useRef<string | null>(null);
   const signingOutRef = useRef(false);
+  const signedOutThisPageRef = useRef(false);
   const unsubFirestoreRef = useRef<(() => void) | null>(null);
 
   // Server curriculum & session data
@@ -205,10 +266,26 @@ export default function App() {
     return loadLocalStudyData().attempts;
   });
   const [studyExtras, setStudyExtras] = useState<StudyExtrasState>(() => loadStudyExtras(null));
+  const draftsRef = useRef(drafts);
+  const attemptsRef = useRef(attempts);
+  const studyExtrasRef = useRef(studyExtras);
+  draftsRef.current = drafts;
+  attemptsRef.current = attempts;
+  studyExtrasRef.current = studyExtras;
+
   const [mistakesDrillActive, setMistakesDrillActive] = useState(false);
   const [pendingMistakesChapter, setPendingMistakesChapter] = useState<string | null>(null);
   const [pendingReviewAttempt, setPendingReviewAttempt] = useState<StoredQuizAttempt | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [gardenPreset, setGardenPreset] = useState<GardenPresetResponse>(() =>
+    buildDailyGardenPreset(loadStoredGardenPrefs())
+  );
+  const [gardenGustTrigger, setGardenGustTrigger] = useState(0);
+  const [gardenSoundEnabled, setGardenSoundEnabled] = useState(false);
+  const gardenSoundRef = useRef<GardenSoundEngine | null>(null);
+  if (typeof window !== 'undefined' && !gardenSoundRef.current) {
+    gardenSoundRef.current = new GardenSoundEngine();
+  }
 
   const resetWorkspaceState = useCallback(
     (nextUid: string | null, clearActiveView: boolean): number => {
@@ -227,15 +304,18 @@ export default function App() {
         setSessionLoading(false);
       }
 
+      draftsRef.current = {};
+      attemptsRef.current = [];
+      setDrafts({});
+      setAttempts([]);
+
       if (nextUid) {
-        setDrafts({});
-        setAttempts([]);
-        setStudyExtras(loadStudyExtras(nextUid));
+        const nextExtras = loadStudyExtras(nextUid);
+        studyExtrasRef.current = nextExtras;
+        setStudyExtras(nextExtras);
       } else {
-        const guestLocal = loadLocalStudyData();
-        setDrafts(guestLocal.drafts);
-        setAttempts(guestLocal.attempts);
-        setStudyExtras(loadStudyExtras(null));
+        studyExtrasRef.current = EMPTY_STUDY_EXTRAS;
+        setStudyExtras(EMPTY_STUDY_EXTRAS);
       }
 
       return nextEpoch;
@@ -292,6 +372,54 @@ export default function App() {
     };
   }, [effectiveTrack]);
 
+  // 1b. Fetch deterministic daily ambient garden preset from clean backend endpoint
+  useEffect(() => {
+    const controller = new AbortController();
+    const stored = loadStoredGardenPrefs();
+    fetchGardenPreset(controller.signal, stored)
+      .then((preset) => {
+        if (!controller.signal.aborted) {
+          setGardenPreset(preset);
+        }
+      })
+      .catch(() => {
+        // Silent fallback keeps local deterministic preset active
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      gardenSoundRef.current?.dispose();
+    };
+  }, []);
+
+  const applyGardenPreset = useCallback(
+    (patch: { theme?: GardenThemeId; species?: GardenSpeciesId; seed?: number }) => {
+      const nextQuery = {
+        theme: patch.theme ?? gardenPreset.theme,
+        species: patch.species ?? gardenPreset.species,
+        seed: patch.seed ?? gardenPreset.seed,
+      };
+      saveStoredGardenPrefs(nextQuery);
+      setGardenPreset(buildDailyGardenPreset(nextQuery));
+      const t = GARDEN_THEMES[nextQuery.theme] ?? GARDEN_THEMES.sakura;
+      gardenSoundRef.current?.setThemeAudio(t.scale, t.padRoot);
+      fetchGardenPreset(undefined, nextQuery)
+        .then((remote) => setGardenPreset(remote))
+        .catch(() => {
+          // Local deterministic preset already applied
+        });
+    },
+    [gardenPreset.seed, gardenPreset.species, gardenPreset.theme]
+  );
+
+  const handleToggleGardenSound = useCallback(() => {
+    const t = GARDEN_THEMES[gardenPreset.theme] ?? GARDEN_THEMES.sakura;
+    const enabled = gardenSoundRef.current?.toggle(t.scale, t.padRoot) ?? false;
+    setGardenSoundEnabled(enabled);
+  }, [gardenPreset.theme]);
+
   // 2. Listen to Firebase Auth state & sync Firestore study records
   useEffect(() => {
     let isMounted = true;
@@ -320,9 +448,12 @@ export default function App() {
         unsubFirestoreRef.current = null;
       }
 
-      if (prevUid && shouldResetActiveWorkspace(prevUid, nextUid)) {
-        clearStudyExtras(prevUid);
-        clearPaperTwoStorage(prevUid);
+      if (shouldResetActiveWorkspace(prevUid, nextUid)) {
+        clearAllSessionBrowserStorage(prevUid, {
+          clearLocalStudyData,
+          clearStudyExtras,
+          clearPaperTwoStorage,
+        });
       }
 
       activeUidRef.current = nextUid;
@@ -331,15 +462,22 @@ export default function App() {
 
       let expectedEpoch = authEpochRef.current;
       if (shouldResetActiveWorkspace(prevUid, nextUid)) {
+        if (nextUid === null) {
+          signedOutThisPageRef.current = true;
+        }
         expectedEpoch = resetWorkspaceState(nextUid, true);
       } else if (transition === 'sign-in' && nextUid) {
+        signedOutThisPageRef.current = false;
         authEpochRef.current += 1;
         expectedEpoch = authEpochRef.current;
         setSessionEpoch(expectedEpoch);
-        setStudyExtras(loadStudyExtras(nextUid));
+        const nextExtras = loadStudyExtras(nextUid);
+        studyExtrasRef.current = nextExtras;
+        setStudyExtras(nextExtras);
       }
 
       if (nextUser) {
+        signedOutThisPageRef.current = false;
         setAuthError(null);
         try {
           await ensureFirestoreUserProfile(nextUser);
@@ -358,8 +496,8 @@ export default function App() {
           return;
         }
 
-        // Migrate any genuine guest local attempts/drafts into Firestore on first sign-in without blocking live sync
-        const localData = loadLocalStudyData();
+        // Migrate only genuine guest local attempts/drafts into Firestore on first sign-in without blocking live sync
+        const localData = filterMigratableGuestData(loadLocalStudyData(), nextUser.uid);
         if (localData.attempts.length > 0 || Object.keys(localData.drafts).length > 0) {
           let allMigrated = true;
           for (const att of localData.attempts) {
@@ -424,6 +562,7 @@ export default function App() {
             ) {
               return;
             }
+            draftsRef.current = nextDrafts;
             setDrafts(nextDrafts);
           },
           onAttempts: (nextAttempts) => {
@@ -435,6 +574,7 @@ export default function App() {
             ) {
               return;
             }
+            attemptsRef.current = nextAttempts;
             setAttempts(nextAttempts);
           },
           onError: (err) => {
@@ -443,11 +583,22 @@ export default function App() {
             setAuthError('Cloud sync paused due to a connection or permission error.');
           },
         });
+      } else if (transition === 'sign-out' || signedOutThisPageRef.current) {
+        draftsRef.current = {};
+        attemptsRef.current = [];
+        studyExtrasRef.current = EMPTY_STUDY_EXTRAS;
+        setDrafts({});
+        setAttempts([]);
+        setStudyExtras(EMPTY_STUDY_EXTRAS);
       } else {
         const local = loadLocalStudyData();
+        const guestExtras = loadStudyExtras(null);
+        draftsRef.current = local.drafts;
+        attemptsRef.current = local.attempts;
+        studyExtrasRef.current = guestExtras;
         setDrafts(local.drafts);
         setAttempts(local.attempts);
-        setStudyExtras(loadStudyExtras(null));
+        setStudyExtras(guestExtras);
       }
     });
 
@@ -475,6 +626,7 @@ export default function App() {
 
     fetchDaySession(activeDay, controller.signal, effectiveTrack)
       .then((data) => {
+        if (controller.signal.aborted) return;
         if (data.pendingAudit || !Array.isArray(data.questions) || data.questions.length === 0) {
           setSessionQuestions([]);
           setSessionError(`Day ${activeDay} questions could not be loaded right now.`);
@@ -483,16 +635,17 @@ export default function App() {
         }
       })
       .catch((err) => {
-        if (err.name !== 'AbortError') {
-          setSessionError(err instanceof Error ? err.message : 'Unable to load session.');
-        }
+        if (controller.signal.aborted || err.name === 'AbortError') return;
+        setSessionError(err instanceof Error ? err.message : 'Unable to load session.');
       })
       .finally(() => {
-        setSessionLoading(false);
+        if (!controller.signal.aborted) {
+          setSessionLoading(false);
+        }
       });
 
     return () => controller.abort();
-  }, [activeTab, effectiveTrack, activeDay, isCapfPaperTwoActive]);
+  }, [activeTab, effectiveTrack, activeDay, isCapfPaperTwoActive, sessionEpoch]);
 
   // Real-time progress calculation strictly scoped to the active exam
   const progress = useMemo(
@@ -543,11 +696,13 @@ export default function App() {
       track: PracticeTrackSlug,
       day: number,
       answers: Record<string, OptionKey | null>,
-      currentIndex: number
+      currentIndex: number,
+      callerScopeKey?: string
     ) => {
       if (day < 1 || day > 50) return;
       const expectedUid = user?.uid ?? null;
       const expectedEpoch = sessionEpoch;
+      const currentScopeKey = buildWorkspaceScopeKey(activeUidRef.current, authEpochRef.current);
       if (
         !isSessionWriteAllowed({
           signingOut: signingOutRef.current,
@@ -555,6 +710,8 @@ export default function App() {
           currentEpoch: authEpochRef.current,
           expectedUid,
           currentUid: activeUidRef.current,
+          expectedScopeKey: callerScopeKey,
+          currentScopeKey,
         })
       ) {
         return;
@@ -562,80 +719,67 @@ export default function App() {
 
       const nowIso = new Date().toISOString();
       const key = makeSessionKey(track, day);
-      setDrafts((prev) => {
-        if (
-          !isSessionWriteAllowed({
-            signingOut: signingOutRef.current,
-            expectedEpoch,
-            currentEpoch: authEpochRef.current,
-            expectedUid,
-            currentUid: activeUidRef.current,
-          })
-        ) {
-          return prev;
-        }
-        const existing = prev[key];
-        const nextDraft: DailySessionDraft = {
-          day,
-          subject: track,
-          answers,
-          currentIndex,
-          startedAt: existing?.startedAt ?? nowIso,
-          updatedAt: nowIso,
-        };
-        const updated = { ...prev, [key]: nextDraft };
+      const existing = draftsRef.current[key];
+      const nextDraft: DailySessionDraft = {
+        day,
+        subject: track,
+        answers,
+        currentIndex,
+        startedAt: existing?.startedAt ?? nowIso,
+        updatedAt: nowIso,
+      };
+      const updatedDrafts = { ...draftsRef.current, [key]: nextDraft };
+      draftsRef.current = updatedDrafts;
+      setDrafts(updatedDrafts);
 
-        if (user && expectedUid) {
-          void persistSessionDraftToFirestore(expectedUid, nextDraft).catch((e) =>
-            console.error('Draft sync failed:', e instanceof Error ? e.message : 'Sync error')
-          );
-        } else {
-          saveLocalStudyData({ drafts: updated, attempts });
-        }
-
-        return updated;
-      });
+      if (user && expectedUid) {
+        void persistSessionDraftToFirestore(expectedUid, nextDraft).catch((e) =>
+          console.error('Draft sync failed:', e instanceof Error ? e.message : 'Sync error')
+        );
+      } else {
+        saveLocalStudyData({ drafts: updatedDrafts, attempts: attemptsRef.current });
+      }
     },
-    [user, attempts, sessionEpoch]
+    [user, sessionEpoch]
   );
 
   const handleSubmitQuiz = useCallback(
     async (
       track: PracticeTrackSlug,
       day: number,
-      answers: Record<string, OptionKey | null>
+      answers: Record<string, OptionKey | null>,
+      callerScopeKey?: string
     ): Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }> => {
       const expectedUid = user?.uid ?? null;
       const expectedEpoch = sessionEpoch;
-      if (
-        !isSessionWriteAllowed({
+      const assertSessionActive = () =>
+        isSessionWriteAllowed({
           signingOut: signingOutRef.current,
           expectedEpoch,
           currentEpoch: authEpochRef.current,
           expectedUid,
           currentUid: activeUidRef.current,
-        })
-      ) {
+          expectedScopeKey: callerScopeKey,
+          currentScopeKey: buildWorkspaceScopeKey(activeUidRef.current, authEpochRef.current),
+        });
+
+      if (!assertSessionActive()) {
         throw new Error('Session changed while submitting. Please start a fresh session.');
       }
 
       const idToken = user ? await user.getIdToken() : undefined;
+      if (!assertSessionActive()) {
+        throw new Error('Session changed while submitting. Please start a fresh session.');
+      }
       const ownerUid = expectedUid ?? 'local-learner';
 
       const graded = await gradeDayQuiz(day, answers, idToken, track);
-      if (
-        !isSessionWriteAllowed({
-          signingOut: signingOutRef.current,
-          expectedEpoch,
-          currentEpoch: authEpochRef.current,
-          expectedUid,
-          currentUid: activeUidRef.current,
-        })
-      ) {
+      if (!assertSessionActive()) {
         throw new Error('Session changed while grading.');
       }
 
-      const priorForSubjectDay = attempts.filter(
+      const currentAttempts = attemptsRef.current;
+      const priorForSubjectDay = currentAttempts.filter(
         (a) => a.day === day && (a.practiceSubject ?? 'general-science') === track
       ).length;
       const attemptNumber = priorForSubjectDay + 1;
@@ -644,11 +788,15 @@ export default function App() {
 
       if (user && expectedUid) {
         await persistQuizAttemptToFirestore(expectedUid, storedAttempt);
-        void deleteSessionDraftFromFirestore(expectedUid, day, track).catch(() => {});
+        if (assertSessionActive()) {
+          void deleteSessionDraftFromFirestore(expectedUid, day, track).catch(() => {});
+        }
       } else {
-        const nextAttempts = [...attempts, storedAttempt];
-        const nextDrafts = { ...drafts };
+        const nextAttempts = [...currentAttempts, storedAttempt];
+        const nextDrafts = { ...draftsRef.current };
         delete nextDrafts[key];
+        attemptsRef.current = nextAttempts;
+        draftsRef.current = nextDrafts;
         setAttempts(nextAttempts);
         setDrafts(nextDrafts);
         saveLocalStudyData({ drafts: nextDrafts, attempts: nextAttempts });
@@ -656,27 +804,36 @@ export default function App() {
 
       return { graded, attempt: storedAttempt };
     },
-    [user, attempts, drafts, sessionEpoch]
+    [user, sessionEpoch]
   );
 
   const handleReviewHistoricalAttempt = useCallback(
-    async (attempt: StoredQuizAttempt): Promise<GradedQuizResult> => {
+    async (attempt: StoredQuizAttempt, callerScopeKey?: string): Promise<GradedQuizResult> => {
       const expectedUid = user?.uid ?? null;
       const expectedEpoch = sessionEpoch;
-      const idToken = user ? await user.getIdToken() : undefined;
-      const result = await reviewHistoricalDayQuiz(attempt.day, attempt.answers, idToken, {
-        practiceSubject: attempt.practiceSubject ?? 'general-science',
-        questionIds: attempt.day === 0 ? Object.keys(attempt.answers) : undefined,
-      });
-      if (
-        !isSessionWriteAllowed({
+      const assertSessionActive = () =>
+        isSessionWriteAllowed({
           signingOut: signingOutRef.current,
           expectedEpoch,
           currentEpoch: authEpochRef.current,
           expectedUid,
           currentUid: activeUidRef.current,
-        })
-      ) {
+          expectedScopeKey: callerScopeKey,
+          currentScopeKey: buildWorkspaceScopeKey(activeUidRef.current, authEpochRef.current),
+        });
+
+      if (!assertSessionActive()) {
+        throw new Error('Session changed while loading review.');
+      }
+      const idToken = user ? await user.getIdToken() : undefined;
+      if (!assertSessionActive()) {
+        throw new Error('Session changed while loading review.');
+      }
+      const result = await reviewHistoricalDayQuiz(attempt.day, attempt.answers, idToken, {
+        practiceSubject: attempt.practiceSubject ?? 'general-science',
+        questionIds: attempt.day === 0 ? Object.keys(attempt.answers) : undefined,
+      });
+      if (!assertSessionActive()) {
         throw new Error('Session changed while loading review.');
       }
       return result;
@@ -685,7 +842,7 @@ export default function App() {
   );
 
   const handleToggleBookmark = useCallback(
-    (questionId: string) => {
+    (questionId: string, callerScopeKey?: string) => {
       const expectedUid = user?.uid ?? null;
       const expectedEpoch = sessionEpoch;
       if (
@@ -695,21 +852,22 @@ export default function App() {
           currentEpoch: authEpochRef.current,
           expectedUid,
           currentUid: activeUidRef.current,
+          expectedScopeKey: callerScopeKey,
+          currentScopeKey: buildWorkspaceScopeKey(activeUidRef.current, authEpochRef.current),
         })
       ) {
         return;
       }
-      setStudyExtras((prev) => {
-        const next = toggleBookmarkInExtras(prev, questionId);
-        saveStudyExtras(next, expectedUid);
-        return next;
-      });
+      const next = toggleBookmarkInExtras(studyExtrasRef.current, questionId);
+      studyExtrasRef.current = next;
+      setStudyExtras(next);
+      saveStudyExtras(next, expectedUid);
     },
     [user, sessionEpoch]
   );
 
   const handleToggleMastered = useCallback(
-    (questionId: string) => {
+    (questionId: string, callerScopeKey?: string) => {
       const expectedUid = user?.uid ?? null;
       const expectedEpoch = sessionEpoch;
       if (
@@ -719,21 +877,22 @@ export default function App() {
           currentEpoch: authEpochRef.current,
           expectedUid,
           currentUid: activeUidRef.current,
+          expectedScopeKey: callerScopeKey,
+          currentScopeKey: buildWorkspaceScopeKey(activeUidRef.current, authEpochRef.current),
         })
       ) {
         return;
       }
-      setStudyExtras((prev) => {
-        const next = toggleMasteredInExtras(prev, questionId);
-        saveStudyExtras(next, expectedUid);
-        return next;
-      });
+      const next = toggleMasteredInExtras(studyExtrasRef.current, questionId);
+      studyExtrasRef.current = next;
+      setStudyExtras(next);
+      saveStudyExtras(next, expectedUid);
     },
     [user, sessionEpoch]
   );
 
   const handleApplyDrillMastery = useCallback(
-    (newlyMasteredIds: string[], stillIncorrectIds: string[]) => {
+    (newlyMasteredIds: string[], stillIncorrectIds: string[], callerScopeKey?: string) => {
       const expectedUid = user?.uid ?? null;
       const expectedEpoch = sessionEpoch;
       if (
@@ -743,15 +902,20 @@ export default function App() {
           currentEpoch: authEpochRef.current,
           expectedUid,
           currentUid: activeUidRef.current,
+          expectedScopeKey: callerScopeKey,
+          currentScopeKey: buildWorkspaceScopeKey(activeUidRef.current, authEpochRef.current),
         })
       ) {
         return;
       }
-      setStudyExtras((prev) => {
-        const next = applyDrillMasteryToExtras(prev, newlyMasteredIds, stillIncorrectIds);
-        saveStudyExtras(next, expectedUid);
-        return next;
-      });
+      const next = applyDrillMasteryToExtras(
+        studyExtrasRef.current,
+        newlyMasteredIds,
+        stillIncorrectIds
+      );
+      studyExtrasRef.current = next;
+      setStudyExtras(next);
+      saveStudyExtras(next, expectedUid);
     },
     [user, sessionEpoch]
   );
@@ -785,21 +949,21 @@ export default function App() {
   const handleSignOut = async () => {
     if (signingOutRef.current) return;
     signingOutRef.current = true;
+    signedOutThisPageRef.current = true;
     setAuthError(null);
     setSyncNotice(null);
 
     const departingUid = activeUidRef.current ?? user?.uid ?? null;
-    // Sever live Firestore listeners and wipe departing user's active study views synchronously before signOut resolves
+    // Sever live Firestore listeners and wipe all departing-user and guest browser storage synchronously before signOut resolves
     if (unsubFirestoreRef.current) {
       unsubFirestoreRef.current();
       unsubFirestoreRef.current = null;
     }
-    if (departingUid) {
-      clearStudyExtras(departingUid);
-      clearPaperTwoStorage(departingUid);
-    } else {
-      clearPaperTwoStorage(null);
-    }
+    clearAllSessionBrowserStorage(departingUid, {
+      clearLocalStudyData,
+      clearStudyExtras,
+      clearPaperTwoStorage,
+    });
     activeUidRef.current = null;
     setUser(null);
     resetWorkspaceState(null, true);
@@ -850,11 +1014,24 @@ export default function App() {
   const showMobileBottomNav = !isInActiveObjectiveQuiz && !mistakesDrillActive;
   const showWorkspaceSwitcher = !isInActiveObjectiveQuiz && !mistakesDrillActive;
   const workspaceScopeKey = buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch);
+  const gardenIsLight = (GARDEN_THEMES[gardenPreset.theme] ?? GARDEN_THEMES.sakura).isLight;
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#23211E] flex flex-col">
+    <div className="relative min-h-screen bg-transparent text-[#23211E] flex flex-col">
+      <AsciiTreeBackground
+        preset={gardenPreset}
+        subdued={isInActiveObjectiveQuiz || mistakesDrillActive}
+        gustTrigger={gardenGustTrigger}
+        soundEngine={gardenSoundRef.current}
+      />
       {/* Strict 3-Zone Top Navigation Bar (52px mobile, 64px desktop) */}
-      <header className="sticky top-0 z-30 h-[52px] md:h-16 bg-[#FAF9F6]/95 backdrop-blur border-b border-[#E6E2DA]">
+      <header
+        className={`sticky top-0 z-30 h-[52px] md:h-16 border-b transition-colors duration-500 ${
+          gardenIsLight
+            ? 'bg-[#FAF9F6]/90 border-[#E6E2DA]'
+            : 'bg-[#181319]/84 border-white/14'
+        }`}
+      >
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Brand logo + wordmark linked to home */}
           <a
@@ -872,9 +1049,17 @@ export default function App() {
               alt="KNOWMETRY logo"
               width={39}
               height={40}
-              className="h-8 md:h-10 w-auto object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-[#FAF9F6] dark:p-1 dark:rounded-lg transition-all duration-200 group-hover:scale-105 group-hover:opacity-90"
+              className={`h-8 md:h-10 w-auto object-contain transition-all duration-200 group-hover:scale-105 group-hover:opacity-90 ${
+                gardenIsLight
+                  ? 'mix-blend-multiply'
+                  : 'bg-[#FAF9F6] p-1 rounded-lg'
+              }`}
             />
-            <span className="font-sans text-[28px] sm:text-[34px] font-extrabold tracking-wide leading-none text-[#23211E]">
+            <span
+              className={`font-sans text-[28px] sm:text-[34px] font-extrabold tracking-wide leading-none ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
               ӄռօաʍɛȶʀʏ
             </span>
           </a>
@@ -893,9 +1078,13 @@ export default function App() {
                   onClick={() => setActiveTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
                   className={`py-1 whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
-                    isActive
-                      ? 'text-[#23211E] border-[#254D34]'
-                      : 'text-[#5E5952] border-transparent hover:text-[#23211E]'
+                    gardenIsLight
+                      ? isActive
+                        ? 'text-[#23211E] border-[#254D34]'
+                        : 'text-[#5E5952] border-transparent hover:text-[#23211E]'
+                      : isActive
+                        ? 'text-[#FAF3F4] border-[#A8DFBA]'
+                        : 'text-[#D6C9CD] border-transparent hover:text-[#FAF3F4]'
                   }`}
                 >
                   {item.label}
@@ -924,7 +1113,11 @@ export default function App() {
                 type="button"
                 onClick={handleSignIn}
                 disabled={authSigningIn}
-                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#23211E] text-white text-xs font-medium hover:bg-[#3A3732] disabled:opacity-60 disabled:cursor-wait inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-medium disabled:opacity-60 disabled:cursor-wait inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                  gardenIsLight
+                    ? 'bg-[#23211E] text-white hover:bg-[#3A3732]'
+                    : 'bg-[#FAF3F4] text-[#23211E] hover:bg-white'
+                }`}
               >
                 <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{authSigningIn ? 'Signing in…' : 'Sign in'}</span>
@@ -936,7 +1129,7 @@ export default function App() {
 
       {/* Main Content Container */}
       <main
-        className={`flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-5 ${
+        className={`relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-5 ${
           showMobileBottomNav ? 'pb-20 md:pb-8' : 'pb-6'
         }`}
       >
@@ -965,97 +1158,129 @@ export default function App() {
 
         {/* Calm Editorial Exam & Paper Workspace Switcher (outside header; hidden during active quizzes) */}
         {showWorkspaceSwitcher && (
-          <div className="mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b border-[#E6E2DA]">
+          <div
+            className={`mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b ${
+              gardenIsLight ? 'border-[#E6E2DA]' : 'border-white/15'
+            }`}
+          >
             {/* Primary Exam Selector: CAPF (AC) vs CDS · English */}
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC] border border-[#E6E2DA]"
-              role="tablist"
-              aria-label="Select UPSC Exam"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeExam === 'capf'}
-                onClick={() => handleSelectExam('capf')}
-                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                  activeExam === 'capf'
-                    ? 'bg-[#23211E] text-white shadow-xs'
-                    : 'text-[#5E5952] hover:text-[#23211E]'
-                }`}
-              >
-                CAPF (AC)
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeExam === 'cds'}
-                onClick={() => handleSelectExam('cds')}
-                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                  activeExam === 'cds'
-                    ? 'bg-[#264962] text-white shadow-xs'
-                    : 'text-[#5E5952] hover:text-[#23211E]'
-                }`}
-              >
-                CDS · English
-              </button>
-            </div>
-
-            {/* Secondary CAPF Paper Switcher (Paper I Objective vs Paper II Descriptive) */}
-            {activeExam === 'capf' && (activeTab === 'calendar' || activeTab === 'practice') ? (
+            <div className="flex flex-wrap items-center gap-2.5">
               <div
-                className="inline-flex items-center gap-1 p-1 rounded-xl bg-white border border-[#E6E2DA]"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC]/95 border border-[#E6E2DA]"
                 role="tablist"
-                aria-label="Select CAPF Paper"
+                aria-label="Select UPSC Exam"
               >
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeCapfPaper === 'paper-1'}
-                  onClick={() => handleSelectCapfPaper('paper-1')}
-                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    activeCapfPaper === 'paper-1'
-                      ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
+                  aria-selected={activeExam === 'capf'}
+                  onClick={() => handleSelectExam('capf')}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    activeExam === 'capf'
+                      ? 'bg-[#23211E] text-white shadow-xs'
                       : 'text-[#5E5952] hover:text-[#23211E]'
                   }`}
                 >
-                  Paper I · Objective
+                  CAPF (AC)
                 </button>
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={activeCapfPaper === 'paper-2'}
-                  onClick={() => handleSelectCapfPaper('paper-2')}
-                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    activeCapfPaper === 'paper-2'
-                      ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
+                  aria-selected={activeExam === 'cds'}
+                  onClick={() => handleSelectExam('cds')}
+                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    activeExam === 'cds'
+                      ? 'bg-[#264962] text-white shadow-xs'
                       : 'text-[#5E5952] hover:text-[#23211E]'
                   }`}
                 >
-                  Paper II · Descriptive
+                  CDS · English
                 </button>
               </div>
-            ) : activeExam === 'cds' ? (
-              <p className="text-xs font-mono text-[#5E5952] tabular-nums hidden sm:block">
-                CDS English · 50 Days × 20 Qs · +0.833 / −0.277
-              </p>
-            ) : null}
+
+              {/* Secondary CAPF Paper Switcher (Paper I Objective vs Paper II Descriptive) */}
+              {activeExam === 'capf' && (activeTab === 'calendar' || activeTab === 'practice') ? (
+                <div
+                  className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/95 border border-[#E6E2DA]"
+                  role="tablist"
+                  aria-label="Select CAPF Paper"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeCapfPaper === 'paper-1'}
+                    onClick={() => handleSelectCapfPaper('paper-1')}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      activeCapfPaper === 'paper-1'
+                        ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
+                        : 'text-[#5E5952] hover:text-[#23211E]'
+                    }`}
+                  >
+                    Paper I · Objective
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeCapfPaper === 'paper-2'}
+                    onClick={() => handleSelectCapfPaper('paper-2')}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      activeCapfPaper === 'paper-2'
+                        ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
+                        : 'text-[#5E5952] hover:text-[#23211E]'
+                    }`}
+                  >
+                    Paper II · Descriptive
+                  </button>
+                </div>
+              ) : activeExam === 'cds' ? (
+                <p
+                  className={`text-xs font-mono tabular-nums hidden sm:block ${
+                    gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
+                  }`}
+                >
+                  CDS English · 50 Days × 20 Qs · +0.833 / −0.277
+                </p>
+              ) : null}
+            </div>
+
+            <GardenAmbianceControl
+              theme={gardenPreset.theme}
+              species={gardenPreset.species}
+              soundEnabled={gardenSoundEnabled}
+              onSelectTheme={(nextTheme) => applyGardenPreset({ theme: nextTheme })}
+              onSelectSpecies={(nextSpecies) => applyGardenPreset({ species: nextSpecies })}
+              onPlantNewSeed={() =>
+                applyGardenPreset({ seed: Math.floor(100000 + Math.random() * 899999) })
+              }
+              onWindGust={() => setGardenGustTrigger((n) => n + 1)}
+              onToggleSound={handleToggleGardenSound}
+            />
           </div>
         )}
 
         {/* CAPF Paper II Descriptive Studio (when CAPF + Paper II selected on Calendar or Practice) */}
         {(activeTab === 'calendar' || activeTab === 'practice') && isCapfPaperTwoActive ? (
-          <Suspense
-            fallback={
-              <div className="py-16 text-center text-sm text-[#5E5952]">
-                Loading CAPF Paper-II Descriptive Studio…
-              </div>
+          <div
+            className={
+              gardenIsLight
+                ? ''
+                : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
             }
           >
-            <CapfPaperTwoView
-              key={`p2-${workspaceScopeKey}`}
-              ownerUid={user?.uid ?? 'guest'}
-            />
-          </Suspense>
+            <Suspense
+              fallback={
+                <div className="py-16 text-center text-sm text-[#5E5952]">
+                  Loading CAPF Paper-II Descriptive Studio…
+                </div>
+              }
+            >
+              <CapfPaperTwoView
+                key={`p2-${workspaceScopeKey}`}
+                ownerUid={user?.uid ?? 'guest'}
+                sessionScopeKey={workspaceScopeKey}
+              />
+            </Suspense>
+          </div>
         ) : (
           <>
             {activeTab === 'calendar' && (
@@ -1068,116 +1293,145 @@ export default function App() {
                 loading={blueprintsLoading}
                 progress={progress}
                 onOpenDay={handleOpenDay}
+                gardenIsLight={gardenIsLight}
               />
             )}
 
-            <Suspense
-              fallback={
-                <div className="py-16 text-center text-sm text-[#5E5952]">
-                  Loading study workspace…
-                </div>
-              }
-            >
-              {activeTab === 'practice' && (
-                <QuizSessionView
-                  key={`${effectiveTrack}-${workspaceScopeKey}`}
-                  subject={effectiveTrack}
-                  day={activeDay}
-                  blueprint={activeBlueprint}
-                  questions={sessionQuestions}
-                  loading={sessionLoading}
-                  error={sessionError}
-                  draft={activeDraft}
-                  dayAttempts={activeDayAttempts}
-                  initialReviewAttempt={pendingReviewAttempt}
-                  onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
-                  onSaveDraft={handleSaveDraft}
-                  onSubmitQuiz={handleSubmitQuiz}
-                  onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
-                  onBackToCalendar={() => {
-                    setPendingReviewAttempt(null);
-                    setActiveTab('calendar');
-                  }}
-                  onOpenProgress={() => {
-                    setPendingReviewAttempt(null);
-                    setActiveTab('progress');
-                  }}
-                  bookmarkedIds={studyExtras.bookmarkedIds}
-                  onToggleBookmark={handleToggleBookmark}
-                />
-              )}
+            {activeTab !== 'calendar' && (
+              <div
+                className={
+                  gardenIsLight
+                    ? ''
+                    : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
+                }
+              >
+                <Suspense
+                  fallback={
+                    <div className="py-16 text-center text-sm text-[#5E5952]">
+                      Loading study workspace…
+                    </div>
+                  }
+                >
+                  {activeTab === 'practice' && (
+                    <QuizSessionView
+                      key={`${effectiveTrack}-${workspaceScopeKey}`}
+                      sessionScopeKey={workspaceScopeKey}
+                      subject={effectiveTrack}
+                      day={activeDay}
+                      blueprint={activeBlueprint}
+                      questions={sessionQuestions}
+                      loading={sessionLoading}
+                      error={sessionError}
+                      draft={activeDraft}
+                      dayAttempts={activeDayAttempts}
+                      initialReviewAttempt={pendingReviewAttempt}
+                      onConsumeInitialReviewAttempt={() => setPendingReviewAttempt(null)}
+                      onSaveDraft={handleSaveDraft}
+                      onSubmitQuiz={handleSubmitQuiz}
+                      onReviewHistoricalAttempt={handleReviewHistoricalAttempt}
+                      onBackToCalendar={() => {
+                        setPendingReviewAttempt(null);
+                        setActiveTab('calendar');
+                      }}
+                      onOpenProgress={() => {
+                        setPendingReviewAttempt(null);
+                        setActiveTab('progress');
+                      }}
+                      bookmarkedIds={studyExtras.bookmarkedIds}
+                      onToggleBookmark={handleToggleBookmark}
+                    />
+                  )}
 
-              {activeTab === 'progress' && (
-                <ProgressDashboard
-                  key={`${activeExam}-${workspaceScopeKey}`}
-                  activeExam={activeExam}
-                  activeSubject={effectiveTrack}
-                  progress={progress}
-                  attempts={attempts}
-                  onOpenDay={handleOpenDay}
-                  onReviewAttempt={(att) => {
-                    const targetSubject: PracticeTrackSlug =
-                      att.practiceSubject ??
-                      (att.examId === 'cds' ? 'cds-english' : 'general-science');
-                    setPendingReviewAttempt(att);
-                    if (targetSubject === 'cds-english') {
-                      setActiveExam('cds');
-                      saveStoredActiveExam('cds');
-                    } else {
-                      setActiveExam('capf');
-                      saveStoredActiveExam('capf');
-                      setActiveCapfPaper('paper-1');
-                      saveStoredCapfPaper('paper-1');
-                      setActiveSubject(targetSubject);
-                      saveStoredActiveSubject(targetSubject);
-                    }
-                    setActiveDay(att.day);
-                    setActiveTab('practice');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  onOpenMistakesForChapter={(chapterLabel) => {
-                    setPendingMistakesChapter(chapterLabel);
-                    setActiveTab('mistakes');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                />
-              )}
+                  {activeTab === 'progress' && (
+                    <ProgressDashboard
+                      key={`${activeExam}-${workspaceScopeKey}`}
+                      activeExam={activeExam}
+                      activeSubject={effectiveTrack}
+                      progress={progress}
+                      attempts={attempts}
+                      onOpenDay={handleOpenDay}
+                      onReviewAttempt={(att) => {
+                        const targetSubject: PracticeTrackSlug =
+                          att.practiceSubject ??
+                          (att.examId === 'cds' ? 'cds-english' : 'general-science');
+                        setPendingReviewAttempt(att);
+                        if (targetSubject === 'cds-english') {
+                          setActiveExam('cds');
+                          saveStoredActiveExam('cds');
+                        } else {
+                          setActiveExam('capf');
+                          saveStoredActiveExam('capf');
+                          setActiveCapfPaper('paper-1');
+                          saveStoredCapfPaper('paper-1');
+                          setActiveSubject(targetSubject);
+                          saveStoredActiveSubject(targetSubject);
+                        }
+                        setActiveDay(att.day);
+                        setActiveTab('practice');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      onOpenMistakesForChapter={(chapterLabel) => {
+                        setPendingMistakesChapter(chapterLabel);
+                        setActiveTab('mistakes');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    />
+                  )}
 
-              {activeTab === 'mistakes' && (
-                <MistakesBookmarksView
-                  key={`${activeExam}-${workspaceScopeKey}`}
-                  activeExam={activeExam}
-                  activeSubject={effectiveTrack}
-                  attempts={attempts}
-                  extras={studyExtras}
-                  getAuthToken={getOptionalAuthToken}
-                  onToggleBookmark={handleToggleBookmark}
-                  onToggleMastered={handleToggleMastered}
-                  onApplyDrillMastery={handleApplyDrillMastery}
-                  onOpenDay={handleOpenDay}
-                  onDrillModeChange={setMistakesDrillActive}
-                  initialNcertChapter={pendingMistakesChapter ?? undefined}
-                  onConsumeInitialNcertChapter={() => setPendingMistakesChapter(null)}
-                />
-              )}
-            </Suspense>
+                  {activeTab === 'mistakes' && (
+                    <MistakesBookmarksView
+                      key={`${activeExam}-${workspaceScopeKey}`}
+                      sessionScopeKey={workspaceScopeKey}
+                      activeExam={activeExam}
+                      activeSubject={effectiveTrack}
+                      attempts={attempts}
+                      extras={studyExtras}
+                      getAuthToken={getOptionalAuthToken}
+                      onToggleBookmark={handleToggleBookmark}
+                      onToggleMastered={handleToggleMastered}
+                      onApplyDrillMastery={handleApplyDrillMastery}
+                      onOpenDay={handleOpenDay}
+                      onDrillModeChange={setMistakesDrillActive}
+                      initialNcertChapter={pendingMistakesChapter ?? undefined}
+                      onConsumeInitialNcertChapter={() => setPendingMistakesChapter(null)}
+                    />
+                  )}
+                </Suspense>
+              </div>
+            )}
           </>
         )}
       </main>
 
       {/* Quiet Academic Footer (Desktop) */}
-      <footer className="hidden md:block border-t border-[#E6E2DA] bg-[#FAF9F6] py-6">
-        <div className="max-w-6xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#5E5952]">
+      <footer
+        className={`relative z-10 hidden md:block border-t py-6 transition-colors duration-500 ${
+          gardenIsLight
+            ? 'border-[#E6E2DA] bg-[#FAF9F6]/90 text-[#5E5952]'
+            : 'border-white/14 bg-[#181319]/84 text-[#DDD2D5]'
+        }`}
+      >
+        <div className="max-w-6xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-3">
             <img
               src={`${import.meta.env.BASE_URL}logo.png`}
               alt="KNOWMETRY logo"
               width={24}
               height={24}
-              className="h-6 w-auto object-contain mix-blend-multiply dark:mix-blend-normal dark:bg-[#FAF9F6] dark:p-0.5 dark:rounded shrink-0"
+              className={`h-6 w-auto object-contain shrink-0 ${
+                gardenIsLight
+                  ? 'mix-blend-multiply'
+                  : 'bg-[#FAF9F6] p-0.5 rounded'
+              }`}
             />
             <p>
-              <span className="font-bold text-[#23211E] mr-1.5">ӄռօաʍɛȶʀʏ</span>
+              <span
+                className={`font-bold mr-1.5 ${
+                  gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                }`}
+              >
+                ӄռօաʍɛȶʀʏ
+              </span>
               © {new Date().getFullYear()} ·{' '}
               {activeExam === 'cds'
                 ? 'UPSC CDS (English) — Fifty-Day PYQ Challenge'

@@ -25,11 +25,13 @@ import {
   gradeMistakesDrillSession,
 } from './src/lib/mistakesLogic';
 import { groupWeakAreasByNcertChapter } from './src/lib/ncertMapping';
+import { buildDailyGardenPreset } from './src/lib/asciiGarden';
 import {
   AuditLogQuerySchema,
   CdsGradePayloadSchema,
   CdsReviewPayloadSchema,
   DayParamSchema,
+  GardenPresetQuerySchema,
   GradePayloadSchema,
   MistakesDrillGradePayloadSchema,
   MistakesResolvePayloadSchema,
@@ -650,6 +652,27 @@ async function createServer() {
 
     const chapters = groupWeakAreasByNcertChapter(ALL_VERIFIED_QUESTIONS, parsed.data.attempts);
     return res.json({ chapters });
+  });
+
+  // 10. Ambient ASCII Garden Daily Preset
+  app.get('/api/garden/preset', (req: Request, res: Response) => {
+    const rawQuery: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(req.query)) {
+      if (value === undefined) continue;
+      if (Array.isArray(value)) {
+        rawQuery[key] = value[0];
+      } else {
+        rawQuery[key] = value;
+      }
+    }
+
+    const parsed = GardenPresetQuerySchema.safeParse(rawQuery);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid garden preset query parameters.' });
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json(buildDailyGardenPreset(parsed.data));
   });
 
   // Unknown API route handler

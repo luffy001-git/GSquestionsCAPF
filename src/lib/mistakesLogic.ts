@@ -108,10 +108,9 @@ export function saveStudyExtras(
 }
 
 export function clearStudyExtras(
-  ownerUid: string,
+  ownerUid?: string | null,
   storage?: Pick<Storage, 'removeItem'> | null
 ): void {
-  if (!ownerUid) return;
   try {
     const store =
       storage !== undefined

@@ -8,6 +8,12 @@ import {
   gradeMistakesDrillSession,
 } from './mistakesLogic';
 import { groupWeakAreasByNcertChapter } from './ncertMapping';
+import {
+  buildDailyGardenPreset,
+  type GardenPresetResponse,
+  type GardenSpeciesId,
+  type GardenThemeId,
+} from './asciiGarden';
 import { getSubjectMeta, type PaperOneSubjectConfig } from '../data/subjects';
 import type {
   BankSummaryResponse,
@@ -573,4 +579,21 @@ export async function fetchNcertWeakChapters(
   return groupWeakAreasByNcertChapter(bank.ALL_VERIFIED_QUESTIONS, compactAttempts);
 }
 
+export async function fetchGardenPreset(
+  signal?: AbortSignal,
+  options?: { species?: GardenSpeciesId; seed?: number; theme?: GardenThemeId }
+): Promise<GardenPresetResponse> {
+  const params = new URLSearchParams();
+  if (options?.species) params.set('species', options.species);
+  if (typeof options?.seed === 'number') params.set('seed', String(options.seed));
+  if (options?.theme) params.set('theme', options.theme);
+  const query = params.toString();
+  const url = query ? `/api/garden/preset?${query}` : '/api/garden/preset';
 
+  const remote = await fetchJsonIfAvailable<GardenPresetResponse>(url, { signal });
+  if (remote.ok && remote.data && typeof remote.data.seed === 'number' && remote.data.species) {
+    return remote.data;
+  }
+
+  return buildDailyGardenPreset(options);
+}

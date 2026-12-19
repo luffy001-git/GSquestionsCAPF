@@ -19,6 +19,7 @@ import {
 
 interface CapfPaperTwoViewProps {
   ownerUid: string;
+  sessionScopeKey?: string;
 }
 
 interface PaperTwoStorageState {
@@ -121,7 +122,10 @@ function getPaperSheetGuidance(prompt: PaperTwoPrompt): string {
   }
 }
 
-export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({ ownerUid }) => {
+export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
+  ownerUid,
+  sessionScopeKey = 'guest:e0',
+}) => {
   const [activeComponent, setActiveComponent] = useState<PaperTwoComponentId>('essay');
   const [state, setState] = useState<PaperTwoStorageState>(() => loadPaperTwoState(ownerUid));
   const [selectedPromptIdByComponent, setSelectedPromptIdByComponent] = useState<Record<string, string>>({});
@@ -129,20 +133,20 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({ ownerUid }) 
   const [showComprehensionKey, setShowComprehensionKey] = useState(false);
   const [revealedGrammarIds, setRevealedGrammarIds] = useState<Record<string, boolean>>({});
 
-  // Reload isolated storage cleanly whenever signed-in user changes
+  // Reload isolated storage and reset all view state whenever signed-in user or session scope changes
   useEffect(() => {
     setState(loadPaperTwoState(ownerUid));
+    setActiveComponent('essay');
+    setSelectedPromptIdByComponent({});
     setShowOutline(false);
     setShowComprehensionKey(false);
     setRevealedGrammarIds({});
-  }, [ownerUid]);
+  }, [ownerUid, sessionScopeKey]);
 
   const updateState = (updater: (prev: PaperTwoStorageState) => PaperTwoStorageState) => {
-    setState((prev) => {
-      const next = updater(prev);
-      savePaperTwoState(ownerUid, next);
-      return next;
-    });
+    const next = updater(state);
+    setState(next);
+    savePaperTwoState(ownerUid, next);
   };
 
   const activeMeta = useMemo(

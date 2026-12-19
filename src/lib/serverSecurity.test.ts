@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   AuditLogQuerySchema,
   DayParamSchema,
+  GardenPresetQuerySchema,
   GradePayloadSchema,
   MistakesDrillGradePayloadSchema,
   MistakesResolvePayloadSchema,
@@ -362,5 +363,33 @@ test('Strict Zod schemas reject unexpected fields, oversized queries, and invali
     }).success,
     false
   );
+
+  // Ambient ASCII garden preset query schema
+  assert.equal(GardenPresetQuerySchema.safeParse({}).success, true);
+  assert.equal(
+    GardenPresetQuerySchema.safeParse({
+      species: 'bonsai',
+      seed: '482910',
+      theme: 'matcha',
+    }).success,
+    true
+  );
+  assert.equal(
+    GardenPresetQuerySchema.safeParse({
+      species: 'sakura',
+      theme: 'sakura',
+    }).success,
+    true
+  );
+  const parsedPreset = GardenPresetQuerySchema.safeParse({ seed: '100001', species: 'oak' });
+  assert.equal(parsedPreset.success, true);
+  if (parsedPreset.success) {
+    assert.equal(parsedPreset.data.seed, 100001);
+  }
+  assert.equal(GardenPresetQuerySchema.safeParse({ species: 'palm' }).success, false);
+  assert.equal(GardenPresetQuerySchema.safeParse({ seed: '12345' }).success, false);
+  assert.equal(GardenPresetQuerySchema.safeParse({ seed: '012345' }).success, false);
+  assert.equal(GardenPresetQuerySchema.safeParse({ theme: 'neon' }).success, false);
+  assert.equal(GardenPresetQuerySchema.safeParse({ extra: 'nope' }).success, false);
 });
 

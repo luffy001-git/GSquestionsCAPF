@@ -179,6 +179,19 @@ export const AuditLogQuerySchema = z
   })
   .strict();
 
+export const GardenPresetQuerySchema = z
+  .object({
+    species: z.enum(['sakura', 'bonsai', 'willow', 'oak', 'pine']).optional(),
+    seed: z
+      .string()
+      .trim()
+      .regex(/^[1-9]\d{5}$/, 'Seed must be a 6-digit integer between 100000 and 999999.')
+      .transform(Number)
+      .optional(),
+    theme: z.enum(['matcha', 'sakura', 'autumn', 'winter', 'terminal']).optional(),
+  })
+  .strict();
+
 export function parseAllowedOrigins(options: {
   allowedOriginsEnv?: string;
   appUrlEnv?: string;

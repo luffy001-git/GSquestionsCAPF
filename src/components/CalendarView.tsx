@@ -18,6 +18,7 @@ interface CalendarViewProps {
   loading?: boolean;
   progress: UserProgressMetrics;
   onOpenDay: (subject: PracticeTrackSlug, day: number) => void;
+  gardenIsLight?: boolean;
 }
 
 type DayFilter = 'all' | 'not_started' | 'in_progress' | 'completed';
@@ -78,6 +79,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   loading = false,
   progress,
   onOpenDay,
+  gardenIsLight = true,
 }) => {
   const [filter, setFilter] = useState<DayFilter>('all');
   const [cdsBlock, setCdsBlock] = useState<CdsBlockFilter>('all');
@@ -151,10 +153,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   return (
     <div className="space-y-5 sm:space-y-7 pb-12">
       {/* Editorial Hero Section */}
-      <section className="pt-0 sm:pt-2">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3.5 sm:gap-6 pb-4 sm:pb-7 border-b border-[#E6E2DA]">
+      <section
+        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 transition-colors duration-500 ${
+          gardenIsLight
+            ? 'bg-[#FAF9F6]/76 border-[#E6E2DA]/85'
+            : 'bg-[#171219]/88 sm:bg-[#171219]/68 border-white/15'
+        }`}
+      >
+        <div
+          className={`flex flex-col lg:flex-row lg:items-end justify-between gap-3.5 sm:gap-6 pb-4 sm:pb-6 border-b ${
+            gardenIsLight ? 'border-[#E6E2DA]' : 'border-white/14'
+          }`}
+        >
           <div className="max-w-2xl space-y-1.5 sm:space-y-3">
-            <p className="text-[11px] sm:text-sm font-medium text-[#5E5952] tracking-normal">
+            <p
+              className={`text-[11px] sm:text-sm font-medium tracking-normal ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
+              }`}
+            >
               {isCds ? (
                 <>
                   UPSC CDS · English Paper <span aria-hidden="true">·</span> 50 Days × 20 Questions
@@ -165,10 +181,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </>
               )}
             </p>
-            <h1 className="font-display text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight text-[#23211E] leading-[1.15]">
+            <h1
+              className={`font-display text-2xl sm:text-4xl lg:text-[42px] font-semibold tracking-tight leading-[1.15] ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
               {isCds ? 'Fifty-Day CDS English Challenge' : 'Fifty-Day PYQ Challenge'}
             </h1>
-            <p className="text-xs sm:text-base text-[#5E5952] leading-relaxed max-w-2xl">
+            <p
+              className={`text-xs sm:text-base leading-relaxed max-w-2xl ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
               {isCds
                 ? 'All thirteen official UPSC CDS English formats across 1,000 non-repeating questions — grammar, contextual vocabulary, PQRS & S1–S6 ordering, Cloze, and Reading Comprehension. Server-scored using the official CDS English rule (+0.833 correct, −0.277 incorrect, 0 unattempted).'
                 : 'All five Paper-I subjects, twenty difficulty-graded questions every day, audited against official UPSC CAPF papers and NCERT textbooks. Server-scored using the official Paper-I marking rule (+2.00 correct, −0.67 incorrect, 0 unattempted).'}
@@ -179,7 +203,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenDay(effectiveTrack, recommendedDay)}
-              className="min-h-[42px] sm:min-h-[46px] px-4 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] active:scale-[0.99] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] sm:min-h-[46px] px-4 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] active:scale-[0.99] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shadow-sm"
             >
               <span>
                 {recommendedStatus === 'In progress'
@@ -194,16 +218,35 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
 
         {/* Quiet 4-Column Learner Progress Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-2.5 sm:gap-y-5 gap-x-4 sm:gap-x-6 py-3 sm:py-5 border-b border-[#E6E2DA]">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-2.5 sm:gap-y-5 gap-x-4 sm:gap-x-6 pt-3.5 sm:pt-5">
           <div>
-            <p className="text-[11px] sm:text-xs text-[#5E5952] truncate">
+            <p
+              className={`text-[11px] sm:text-xs truncate ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
               {isCds ? 'CDS English Days' : `${activeSubjectMeta.shortName} Days`}
             </p>
-            <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#254D34] tabular-nums">
+            <p
+              className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${
+                gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]'
+              }`}
+            >
               {subjectCompletedCount}
-              <span className="text-xs sm:text-sm font-normal text-[#5F5A54]"> / 50</span>
+              <span
+                className={`text-xs sm:text-sm font-normal ${
+                  gardenIsLight ? 'text-[#5F5A54]' : 'text-[#D6C9CD]'
+                }`}
+              >
+                {' '}
+                / 50
+              </span>
             </p>
-            <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
+            <p
+              className={`mt-0.5 text-xs hidden sm:block ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+              }`}
+            >
               {subjectInProgressCount > 0
                 ? `${subjectInProgressCount} in progress`
                 : isCds
@@ -214,14 +257,35 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
           {isCds ? (
             <div>
-              <p className="text-[11px] sm:text-xs text-[#5E5952]">Projected / 100 Avg</p>
-              <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#23211E] tabular-nums">
+              <p
+                className={`text-[11px] sm:text-xs ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                }`}
+              >
+                Projected / 100 Avg
+              </p>
+              <p
+                className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${
+                  gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                }`}
+              >
                 {cdsAvgProjected !== null ? cdsAvgProjected.toFixed(1) : '—'}
                 {cdsAvgProjected !== null && (
-                  <span className="text-xs sm:text-sm font-normal text-[#5F5A54]"> / 100</span>
+                  <span
+                    className={`text-xs sm:text-sm font-normal ${
+                      gardenIsLight ? 'text-[#5F5A54]' : 'text-[#D6C9CD]'
+                    }`}
+                  >
+                    {' '}
+                    / 100
+                  </span>
                 )}
               </p>
-              <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
+              <p
+                className={`mt-0.5 text-xs hidden sm:block ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+                }`}
+              >
                 {progress.totalAttempts > 0
                   ? `Avg 20-Q: ${progress.averageScore.toFixed(2)} / 16.67`
                   : '120-Q CDS paper projection'}
@@ -229,12 +293,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
           ) : (
             <div>
-              <p className="text-[11px] sm:text-xs text-[#5E5952]">All 5 Subjects</p>
-              <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#23211E] tabular-nums">
-                {totalCompletedAcrossSubjects}
-                <span className="text-xs sm:text-sm font-normal text-[#5F5A54]"> / 250</span>
+              <p
+                className={`text-[11px] sm:text-xs ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+                }`}
+              >
+                All 5 Subjects
               </p>
-              <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
+              <p
+                className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${
+                  gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                }`}
+              >
+                {totalCompletedAcrossSubjects}
+                <span
+                  className={`text-xs sm:text-sm font-normal ${
+                    gardenIsLight ? 'text-[#5F5A54]' : 'text-[#D6C9CD]'
+                  }`}
+                >
+                  {' '}
+                  / 250
+                </span>
+              </p>
+              <p
+                className={`mt-0.5 text-xs hidden sm:block ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+                }`}
+              >
                 {progress.totalAttempts}{' '}
                 {progress.totalAttempts === 1 ? 'recorded attempt' : 'recorded attempts'}
               </p>
@@ -242,11 +327,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           )}
 
           <div>
-            <p className="text-[11px] sm:text-xs text-[#5E5952]">Overall Accuracy</p>
-            <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#264962] tabular-nums">
+            <p
+              className={`text-[11px] sm:text-xs ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
+              Overall Accuracy
+            </p>
+            <p
+              className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${
+                gardenIsLight ? 'text-[#264962]' : 'text-[#B5D6EF]'
+              }`}
+            >
               {progress.totalQuestionsAttempted > 0 ? `${progress.overallAccuracyPct}%` : '—'}
             </p>
-            <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
+            <p
+              className={`mt-0.5 text-xs hidden sm:block ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+              }`}
+            >
               {progress.totalQuestionsAttempted > 0
                 ? `${progress.totalCorrect} correct of ${progress.totalQuestionsAttempted} attempted`
                 : 'Complete a session to track'}
@@ -254,15 +353,33 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
 
           <div>
-            <p className="text-[11px] sm:text-xs text-[#5E5952]">Study Streak</p>
-            <p className="mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold text-[#4A3966] tabular-nums">
+            <p
+              className={`text-[11px] sm:text-xs ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
+              Study Streak
+            </p>
+            <p
+              className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${
+                gardenIsLight ? 'text-[#4A3966]' : 'text-[#E3C8F2]'
+              }`}
+            >
               {progress.currentStreakDays}
-              <span className="text-xs sm:text-sm font-normal text-[#5F5A54]">
+              <span
+                className={`text-xs sm:text-sm font-normal ${
+                  gardenIsLight ? 'text-[#5F5A54]' : 'text-[#D6C9CD]'
+                }`}
+              >
                 {' '}
                 {progress.currentStreakDays === 1 ? 'day' : 'days'}
               </span>
             </p>
-            <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
+            <p
+              className={`mt-0.5 text-xs hidden sm:block ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+              }`}
+            >
               {progress.totalStudyDays} total active study{' '}
               {progress.totalStudyDays === 1 ? 'day' : 'days'}
             </p>
@@ -395,17 +512,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
       {/* 50-Day Calendar Section */}
       <section className="space-y-3.5 sm:space-y-5" aria-labelledby="calendar-heading">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4">
+        <div
+          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 transition-colors duration-500 ${
+            gardenIsLight
+              ? 'bg-[#FAF9F6]/74 border-[#E6E2DA]/80'
+              : 'bg-[#171219]/84 sm:bg-[#171219]/68 border-white/15'
+          }`}
+        >
           <div className="min-w-0">
             <h2
               id="calendar-heading"
-              className="font-display text-xl sm:text-2xl font-semibold text-[#23211E]"
+              className={`font-display text-xl sm:text-2xl font-semibold ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
             >
               {isCds
                 ? `CDS English · ${activeCdsBlockMeta.label}`
                 : `${activeSubjectMeta.shortName} · 50-Day Study Plan`}
             </h2>
-            <p className="text-xs sm:text-sm text-[#5E5952] mt-0.5 hidden sm:block">
+            <p
+              className={`text-xs sm:text-sm mt-0.5 hidden sm:block ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
+              }`}
+            >
               Select any day from Day 01 to Day 50 to practice, resume a saved draft, review
               explanations, or retake for a higher score.
             </p>

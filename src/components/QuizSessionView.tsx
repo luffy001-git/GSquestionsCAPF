@@ -35,7 +35,10 @@ import {
 } from './QuestionStemRenderer';
 import { QuizReviewView } from './QuizReviewView';
 
+import { shouldResetComponentForScope } from '../lib/sessionIsolation';
+
 interface QuizSessionViewProps {
+  sessionScopeKey?: string;
   subject: PracticeTrackSlug;
   day: number;
   blueprint: DayCurriculumBlueprint | null;
@@ -50,23 +53,29 @@ interface QuizSessionViewProps {
     subject: PracticeTrackSlug,
     day: number,
     answers: Record<string, OptionKey | null>,
-    currentIndex: number
+    currentIndex: number,
+    scopeKey?: string
   ) => void;
   onSubmitQuiz: (
     subject: PracticeTrackSlug,
     day: number,
-    answers: Record<string, OptionKey | null>
+    answers: Record<string, OptionKey | null>,
+    scopeKey?: string
   ) => Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }>;
-  onReviewHistoricalAttempt: (attempt: StoredQuizAttempt) => Promise<GradedQuizResult>;
+  onReviewHistoricalAttempt: (
+    attempt: StoredQuizAttempt,
+    scopeKey?: string
+  ) => Promise<GradedQuizResult>;
   onBackToCalendar: () => void;
   onOpenProgress: () => void;
   bookmarkedIds?: string[];
-  onToggleBookmark?: (questionId: string) => void;
+  onToggleBookmark?: (questionId: string, scopeKey?: string) => void;
 }
 
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
 
 export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
+  sessionScopeKey = 'guest:e0',
   subject,
   day,
   blueprint,
@@ -105,6 +114,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const [loadingReviewId, setLoadingReviewId] = useState<string | null>(null);
   const [directReviewAttempt, setDirectReviewAttempt] = useState<StoredQuizAttempt | null>(null);
   const isMountedRef = useRef(true);
+  const scopeKeyRef = useRef(sessionScopeKey);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -112,6 +122,24 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       isMountedRef.current = false;
     };
   }, []);
+
+  // Defensive self-reset: if auth identity or session epoch rotates while mounted, wipe all local quiz & review state
+  useEffect(() => {
+    if (!shouldResetComponentForScope(scopeKeyRef.current, sessionScopeKey)) {
+      return;
+    }
+    scopeKeyRef.current = sessionScopeKey;
+    setAnswers({});
+    setCurrentIndex(0);
+    setActiveReview(null);
+    setDirectReviewAttempt(null);
+    setLoadingReviewId(null);
+    setShowConfirmModal(false);
+    setShowPaletteDrawer(false);
+    setSubmitting(false);
+    setSubmitError(null);
+    setMode('active');
+  }, [sessionScopeKey]);
 
   // Close palette drawer on Escape
   useEffect(() => {
@@ -133,6 +161,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     if (!matchesTarget) return;
 
     let cancelled = false;
+    const startedScope = scopeKeyRef.current;
     const targetAttempt = initialReviewAttempt;
     setDirectReviewAttempt(targetAttempt);
     setLoadingReviewId(targetAttempt.id);
@@ -140,9 +169,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setShowConfirmModal(false);
     setShowPaletteDrawer(false);
 
-    onReviewHistoricalAttempt(targetAttempt)
+    onReviewHistoricalAttempt(targetAttempt, startedScope)
       .then((result) => {
-        if (cancelled) return;
+        if (cancelled || !isMountedRef.current || scopeKeyRef.current !== startedScope) return;
         setActiveReview({ result, attempt: targetAttempt });
         setMode('review');
         setLoadingReviewId(null);
@@ -150,7 +179,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         onConsumeInitialReviewAttempt?.();
       })
       .catch((err) => {
-        if (cancelled) return;
+        if (cancelled || !isMountedRef.current || scopeKeyRef.current !== startedScope) return;
         setSubmitError(
           err instanceof Error ? err.message : 'Unable to load explanations for this attempt.'
         );
@@ -164,7 +193,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialReviewAttempt, day, subject]);
+  }, [initialReviewAttempt, day, subject, sessionScopeKey]);
 
   // Sync mode and draft when subject or day changes
   useEffect(() => {
@@ -224,63 +253,68 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const currentFormatLabel = formatCdsFormatLabel(currentQuestion?.questionFormat);
 
   const handleSelectOption = (questionId: string, option: OptionKey) => {
+    const activeScope = scopeKeyRef.current;
     const next = { ...answers, [questionId]: option };
     setAnswers(next);
-    onSaveDraft(subject, day, next, currentIndex);
+    onSaveDraft(subject, day, next, currentIndex, activeScope);
   };
 
   const handleClearOption = (questionId: string) => {
+    const activeScope = scopeKeyRef.current;
     const next = { ...answers };
     delete next[questionId];
     setAnswers(next);
-    onSaveDraft(subject, day, next, currentIndex);
+    onSaveDraft(subject, day, next, currentIndex, activeScope);
   };
 
   const handleNavigate = (nextIdx: number) => {
+    const activeScope = scopeKeyRef.current;
     const bounded = Math.max(0, Math.min(questions.length - 1, nextIdx));
     setCurrentIndex(bounded);
     if (Object.keys(answers).length > 0) {
-      onSaveDraft(subject, day, answers, bounded);
+      onSaveDraft(subject, day, answers, bounded, activeScope);
     }
     setShowPaletteDrawer(false);
   };
 
   const handleConfirmSubmit = async () => {
+    const startedScope = scopeKeyRef.current;
     setSubmitting(true);
     setSubmitError(null);
     try {
-      const { graded, attempt } = await onSubmitQuiz(subject, day, answers);
-      if (!isMountedRef.current) return;
+      const { graded, attempt } = await onSubmitQuiz(subject, day, answers, startedScope);
+      if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       setShowConfirmModal(false);
       setActiveReview({ result: graded, attempt });
       setMode('review');
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       setSubmitError(
         err instanceof Error ? err.message : 'Unable to grade quiz right now. Please try again.'
       );
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && scopeKeyRef.current === startedScope) {
         setSubmitting(false);
       }
     }
   };
 
   const handleOpenHistoricalAttempt = async (attempt: StoredQuizAttempt) => {
+    const startedScope = scopeKeyRef.current;
     setLoadingReviewId(attempt.id);
     setSubmitError(null);
     try {
-      const result = await onReviewHistoricalAttempt(attempt);
-      if (!isMountedRef.current) return;
+      const result = await onReviewHistoricalAttempt(attempt, startedScope);
+      if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       setActiveReview({ result, attempt });
       setMode('review');
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       setSubmitError(
         err instanceof Error ? err.message : 'Unable to load explanations for this attempt.'
       );
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && scopeKeyRef.current === startedScope) {
         setLoadingReviewId(null);
       }
     }
@@ -322,6 +356,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   if (mode === 'review' && activeReview) {
     return (
       <QuizReviewView
+        key={`${sessionScopeKey}-${activeReview.attempt?.id ?? 'latest'}`}
         result={activeReview.result}
         dayTitle={
           blueprint?.title ??
@@ -344,7 +379,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         onBackToCalendar={onBackToCalendar}
         onOpenProgress={onOpenProgress}
         bookmarkedIds={bookmarkedIds}
-        onToggleBookmark={onToggleBookmark}
+        onToggleBookmark={
+          onToggleBookmark ? (qId) => onToggleBookmark(qId, scopeKeyRef.current) : undefined
+        }
       />
     );
   }
@@ -661,7 +698,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                   {onToggleBookmark && (
                     <button
                       type="button"
-                      onClick={() => onToggleBookmark(currentQuestion.id)}
+                      onClick={() => onToggleBookmark(currentQuestion.id, scopeKeyRef.current)}
                       aria-pressed={bookmarkedIds.includes(currentQuestion.id)}
                       aria-label={
                         bookmarkedIds.includes(currentQuestion.id)

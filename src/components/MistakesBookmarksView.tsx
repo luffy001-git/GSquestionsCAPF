@@ -40,15 +40,22 @@ import type {
   StudyExtrasState,
 } from '../types/quiz';
 
+import { shouldResetComponentForScope } from '../lib/sessionIsolation';
+
 interface MistakesBookmarksViewProps {
+  sessionScopeKey?: string;
   activeExam: ExamId;
   activeSubject: PracticeTrackSlug;
   attempts: StoredQuizAttempt[];
   extras: StudyExtrasState;
   getAuthToken?: () => Promise<string | undefined>;
-  onToggleBookmark: (questionId: string) => void;
-  onToggleMastered: (questionId: string) => void;
-  onApplyDrillMastery: (newlyMasteredIds: string[], stillIncorrectIds: string[]) => void;
+  onToggleBookmark: (questionId: string, scopeKey?: string) => void;
+  onToggleMastered: (questionId: string, scopeKey?: string) => void;
+  onApplyDrillMastery: (
+    newlyMasteredIds: string[],
+    stillIncorrectIds: string[],
+    scopeKey?: string
+  ) => void;
   onOpenDay: (subject: PracticeTrackSlug, day: number) => void;
   onDrillModeChange?: (active: boolean) => void;
   initialNcertChapter?: string;
@@ -58,6 +65,7 @@ interface MistakesBookmarksViewProps {
 const OPTION_KEYS: OptionKey[] = ['A', 'B', 'C', 'D'];
 
 export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
+  sessionScopeKey = 'guest:e0',
   activeExam,
   activeSubject,
   attempts,
@@ -94,6 +102,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
   const [drillResult, setDrillResult] = useState<MistakesDrillResult | null>(null);
   const [showMobilePalette, setShowMobilePalette] = useState(false);
   const isMountedRef = useRef(true);
+  const scopeKeyRef = useRef(sessionScopeKey);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -102,40 +111,85 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
     };
   }, []);
 
+  // Defensive self-reset: purge all mistakes list, drill answers, and drill results whenever session scope rotates
+  useEffect(() => {
+    if (!shouldResetComponentForScope(scopeKeyRef.current, sessionScopeKey)) {
+      return;
+    }
+    scopeKeyRef.current = sessionScopeKey;
+    setItems([]);
+    setLoading(false);
+    setError(null);
+    setTab('all');
+    setSubject('');
+    setNcertChapter('');
+    setCdsTopicFilter('');
+    setExpandedIds({});
+    setViewMode('list');
+    setDrillQuestions([]);
+    setDrillAnswers({});
+    setDrillIndex(0);
+    setDrillSubmitting(false);
+    setDrillError(null);
+    setDrillResult(null);
+    setShowMobilePalette(false);
+    onDrillModeChange?.(false);
+  }, [sessionScopeKey, onDrillModeChange]);
+
   useEffect(() => {
     onDrillModeChange?.(viewMode === 'drill');
     return () => onDrillModeChange?.(false);
   }, [viewMode, onDrillModeChange]);
 
-  // Resolve aggregated mistakes & bookmarks whenever attempts or extras change
+  // Resolve aggregated mistakes & bookmarks whenever attempts, extras, or session scope change
   useEffect(() => {
     if (attempts.length === 0 && extras.bookmarkedIds.length === 0) {
       setItems([]);
       setLoading(false);
       setError(null);
+      setExpandedIds({});
+      setViewMode('list');
+      setDrillQuestions([]);
+      setDrillAnswers({});
+      setDrillIndex(0);
+      setDrillSubmitting(false);
+      setDrillError(null);
+      setDrillResult(null);
+      setShowMobilePalette(false);
+      onDrillModeChange?.(false);
       return;
     }
 
+    const startedScope = scopeKeyRef.current;
     const controller = new AbortController();
     setLoading(true);
     setError(null);
 
     resolveMistakesAndBookmarks(attempts, extras, controller.signal)
       .then((resolved) => {
+        if (controller.signal.aborted || !isMountedRef.current || scopeKeyRef.current !== startedScope) {
+          return;
+        }
         setItems(resolved);
       })
       .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (
+          (err instanceof DOMException && err.name === 'AbortError') ||
+          !isMountedRef.current ||
+          scopeKeyRef.current !== startedScope
+        ) {
+          return;
+        }
         setError(err instanceof Error ? err.message : 'Unable to load mistakes and bookmarks.');
       })
       .finally(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && isMountedRef.current && scopeKeyRef.current === startedScope) {
           setLoading(false);
         }
       });
 
     return () => controller.abort();
-  }, [attempts, extras]);
+  }, [attempts, extras, sessionScopeKey, onDrillModeChange]);
 
   const examItems = useMemo(
     () =>
@@ -238,28 +292,29 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
   const handleSubmitDrill = async () => {
     if (drillQuestions.length === 0) return;
+    const startedScope = scopeKeyRef.current;
     setDrillSubmitting(true);
     setDrillError(null);
     try {
       const token = getAuthToken ? await getAuthToken() : undefined;
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       const result = await gradeMistakesDrill(
         drillQuestions.map((q) => q.questionId),
         drillAnswers,
         token
       );
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       setDrillResult(result);
-      onApplyDrillMastery(result.newlyMasteredIds, result.stillIncorrectIds);
+      onApplyDrillMastery(result.newlyMasteredIds, result.stillIncorrectIds, startedScope);
       setViewMode('drill-result');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       setDrillError(
         err instanceof Error ? err.message : 'Unable to grade mistakes drill right now.'
       );
     } finally {
-      if (isMountedRef.current) {
+      if (isMountedRef.current && scopeKeyRef.current === startedScope) {
         setDrillSubmitting(false);
       }
     }
@@ -387,7 +442,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onToggleBookmark(currentQ.questionId)}
+                  onClick={() => onToggleBookmark(currentQ.questionId, scopeKeyRef.current)}
                   aria-pressed={bookmarkedNow}
                   className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                     bookmarkedNow
@@ -822,7 +877,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => onToggleBookmark(rev.questionId)}
+                      onClick={() => onToggleBookmark(rev.questionId, scopeKeyRef.current)}
                       aria-pressed={bookmarked}
                       className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                         bookmarked
@@ -1311,7 +1366,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => onToggleBookmark(item.questionId)}
+                    onClick={() => onToggleBookmark(item.questionId, scopeKeyRef.current)}
                     aria-pressed={item.isBookmarked}
                     className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                       item.isBookmarked
@@ -1330,7 +1385,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   {item.isWrong && (
                     <button
                       type="button"
-                      onClick={() => onToggleMastered(item.questionId)}
+                      onClick={() => onToggleMastered(item.questionId, scopeKeyRef.current)}
                       className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] cursor-pointer whitespace-nowrap"
                     >
                       {item.isMastered ? 'Move Back to Mistakes' : 'Mark Mastered'}

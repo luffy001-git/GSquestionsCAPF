@@ -49,6 +49,8 @@ export interface SessionWriteGuardInput {
   currentEpoch: number;
   expectedUid: string | null;
   currentUid: string | null;
+  expectedScopeKey?: string;
+  currentScopeKey?: string;
 }
 
 /**
@@ -59,5 +61,69 @@ export function isSessionWriteAllowed(input: SessionWriteGuardInput): boolean {
   if (input.signingOut) return false;
   if (input.expectedEpoch !== input.currentEpoch) return false;
   if (input.expectedUid !== input.currentUid) return false;
+  if (
+    input.expectedScopeKey !== undefined &&
+    input.currentScopeKey !== undefined &&
+    input.expectedScopeKey !== input.currentScopeKey
+  ) {
+    return false;
+  }
   return true;
 }
+
+/**
+ * Returns true when a child workspace component receives a rotated session scope key
+ * and must immediately purge its local answers, reviews, and drill results.
+ */
+export function shouldResetComponentForScope(
+  previousScopeKey: string,
+  nextScopeKey: string
+): boolean {
+  return previousScopeKey !== nextScopeKey;
+}
+
+export interface SessionStorageCleanupDeps {
+  clearLocalStudyData: () => void;
+  clearStudyExtras: (ownerUid?: string | null) => void;
+  clearPaperTwoStorage: (ownerUid?: string | null) => void;
+}
+
+/**
+ * Wipes all browser-local study drafts, attempts, bookmarks, mastery flags, and
+ * Paper II progress for both the departing user and the guest namespace on sign-out
+ * or account switch so zero study state can bleed into the next visitor or account.
+ */
+export function clearAllSessionBrowserStorage(
+  departingUid: string | null,
+  deps: SessionStorageCleanupDeps
+): void {
+  deps.clearLocalStudyData();
+  if (departingUid) {
+    deps.clearStudyExtras(departingUid);
+  }
+  deps.clearStudyExtras(null);
+  deps.clearPaperTwoStorage(departingUid);
+  deps.clearPaperTwoStorage(null);
+}
+
+/**
+ * Filters local guest study payloads before migrating into a newly signed-in account,
+ * blocking any attempt record stamped with another authenticated user's UID.
+ */
+export function filterMigratableGuestData<
+  TDraft,
+  TAttempt extends { userId?: string },
+>(
+  payload: { drafts: Record<string, TDraft>; attempts: TAttempt[] },
+  targetUid: string
+): { drafts: Record<string, TDraft>; attempts: TAttempt[] } {
+  const safeAttempts = payload.attempts.filter((att) => {
+    const owner = att.userId?.trim();
+    return !owner || owner === 'local-learner' || owner === targetUid;
+  });
+  return {
+    drafts: payload.drafts,
+    attempts: safeAttempts,
+  };
+}
+
