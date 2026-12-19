@@ -71,7 +71,7 @@ const CDS_BLOCK_FILTERS: ReadonlyArray<{
 
 const CDS_DAY_PLAN_MAP = new Map(CDS_ENGLISH_DAY_PLANS.map((p) => [p.day, p]));
 
-export const CalendarView: React.FC<CalendarViewProps> = ({
+export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
   activeExam,
   activeSubject,
   onSelectSubject,
@@ -391,7 +391,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {isCds ? (
         <section aria-label="CDS English Syllabus Blocks" className="space-y-3">
           <div
-            className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 -mx-1 px-1"
+            className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible pb-1 -mx-1 px-1"
             role="tablist"
             aria-label="Filter CDS English by Syllabus Block"
           >
@@ -407,7 +407,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     setCdsBlock(blk.id);
                     setFilter('all');
                   }}
-                  className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] px-2.5 lg:px-3.5 py-1.5 rounded-xl border text-[11px] lg:text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     isSelected
                       ? 'bg-[#264962] text-white border-[#264962] shadow-sm'
                       : gardenIsLight
@@ -473,7 +473,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       ) : (
         <section aria-label="Paper-I Subject Switcher" className="space-y-3">
           <div
-            className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1 -mx-1 px-1"
+            className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto sm:flex-wrap sm:overflow-visible pb-1 -mx-1 px-1"
             role="tablist"
             aria-label="Select UPSC CAPF Paper-I Subject"
           >
@@ -492,7 +492,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     }
                     setFilter('all');
                   }}
-                  className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  className={`min-h-[38px] px-2.5 lg:px-3.5 py-1.5 rounded-xl border text-[11px] lg:text-xs font-medium inline-flex items-center gap-1 lg:gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     isSelected
                       ? subj.activeTabClass
                       : gardenIsLight
@@ -854,5 +854,5 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       </section>
     </div>
   );
-};
+});
 

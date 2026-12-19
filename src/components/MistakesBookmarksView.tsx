@@ -552,21 +552,9 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 <span>Previous</span>
               </button>
 
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-xs text-[#5E5952] tabular-nums">
-                  {drillIndex + 1} / {drillQuestions.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowMobilePalette(true)}
-                  className="lg:hidden min-h-[40px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-xs font-mono font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 cursor-pointer tabular-nums"
-                >
-                  <Grid className="w-3.5 h-3.5 text-[#5E5952]" aria-hidden="true" />
-                  <span>
-                    Palette ({drillAttemptedCount}/{drillQuestions.length})
-                  </span>
-                </button>
-              </div>
+              <span className="font-mono text-xs text-[#5E5952] tabular-nums">
+                {drillIndex + 1} / {drillQuestions.length}
+              </span>
 
               {drillIndex < drillQuestions.length - 1 ? (
                 <button

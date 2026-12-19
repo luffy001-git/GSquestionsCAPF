@@ -98,6 +98,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 }) => {
   const isCdsEnglish = subject === 'cds-english';
   const subjectMeta = getSubjectMeta(subject);
+  const bookmarkedSet = useMemo(() => new Set(bookmarkedIds), [bookmarkedIds]);
   const sessionTitle =
     blueprint?.title ?? `${subjectMeta.shortName} · Day ${String(day).padStart(2, '0')} Session`;
   // Modes: 'overview' (when day already has historical attempts and no active retake), 'active', 'review'
@@ -709,7 +710,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               aria-hidden="true"
             />
             <span className="font-mono tabular-nums">
-              Palette ({attemptedCount}/{questions.length})
+              <span className="lg:hidden">{attemptedCount}/{questions.length}</span>
+              <span className="hidden lg:inline">
+                Palette ({attemptedCount}/{questions.length})
+              </span>
             </span>
           </button>
 
@@ -717,11 +721,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
             type="button"
             onClick={() => setShowConfirmModal(true)}
             aria-label="Submit Test"
-            className="min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+            className="min-h-[38px] sm:min-h-[42px] px-3 lg:px-5 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-1.5 sm:gap-2 cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
           >
             <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
-            <span className="sm:hidden">Submit</span>
-            <span className="hidden sm:inline">Submit Test</span>
+            <span className="lg:hidden">Submit</span>
+            <span className="hidden lg:inline">Submit Test</span>
           </button>
         </div>
       </div>
@@ -868,18 +872,20 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                             : ''
                         }`}
                   </span>
-                  {onToggleBookmark && (
+                  {onToggleBookmark && (() => {
+                    const isCurrentBookmarked = bookmarkedSet.has(currentQuestion.id);
+                    return (
                     <button
                       type="button"
                       onClick={() => onToggleBookmark(currentQuestion.id, scopeKeyRef.current)}
-                      aria-pressed={bookmarkedIds.includes(currentQuestion.id)}
+                      aria-pressed={isCurrentBookmarked}
                       aria-label={
-                        bookmarkedIds.includes(currentQuestion.id)
+                        isCurrentBookmarked
                           ? `Remove bookmark for Question ${currentQuestion.order}`
                           : `Bookmark Question ${currentQuestion.order}`
                       }
                       className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                        bookmarkedIds.includes(currentQuestion.id)
+                        isCurrentBookmarked
                           ? gardenIsLight
                             ? 'bg-[#F1EEF6] border-[#D7CFE6] text-[#4A3966]'
                             : 'bg-[#3B2C54]/75 border-[#BDA5E3]/40 text-[#EFE5FC]'
@@ -888,16 +894,15 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                             : 'bg-white/[0.08] border-white/16 text-[#E2D6DA] hover:bg-white/[0.16] hover:text-[#FAF3F4]'
                       }`}
                     >
-                      {bookmarkedIds.includes(currentQuestion.id) ? (
+                      {isCurrentBookmarked ? (
                         <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
                       ) : (
                         <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
                       )}
-                      <span>
-                        {bookmarkedIds.includes(currentQuestion.id) ? 'Bookmarked' : 'Bookmark'}
-                      </span>
+                      <span>{isCurrentBookmarked ? 'Bookmarked' : 'Bookmark'}</span>
                     </button>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
 
@@ -1004,34 +1009,13 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               <span>Previous</span>
             </button>
 
-            <div className="flex items-center gap-3">
-              <span
-                className={`font-mono text-xs tabular-nums ${
-                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
-                }`}
-              >
-                {currentIndex + 1} / {questions.length}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowPaletteDrawer(true)}
-                className={`${
-                  hasPassage ? '' : 'lg:hidden'
-                } min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-mono font-medium inline-flex items-center gap-1.5 cursor-pointer tabular-nums transition-colors ${
-                  gardenIsLight
-                    ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 text-[#23211E] hover:bg-white/90'
-                    : 'bg-[#171219]/68 border-white/16 text-[#FAF3F4] hover:bg-[#241B28]/82'
-                }`}
-              >
-                <Grid
-                  className={`w-3.5 h-3.5 ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}
-                  aria-hidden="true"
-                />
-                <span>
-                  Palette ({attemptedCount}/{questions.length})
-                </span>
-              </button>
-            </div>
+            <span
+              className={`font-mono text-xs tabular-nums ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
+              }`}
+            >
+              {currentIndex + 1} / {questions.length}
+            </span>
 
             {currentIndex < questions.length - 1 ? (
               <button

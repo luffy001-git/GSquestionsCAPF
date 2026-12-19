@@ -39,6 +39,32 @@
     scroll-behavior: smooth;
   }
 
+  *, *::before, *::after {
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input, textarea, [contenteditable="true"], [contenteditable=""] {
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    -ms-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  ::selection {
+    background: transparent;
+    color: inherit;
+  }
+
+  input::selection, textarea::selection, [contenteditable="true"]::selection, [contenteditable=""]::selection {
+    background: #C9DCE8;
+    color: #23211E;
+  }
+
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
     text-wrap: balance;

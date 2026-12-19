@@ -385,6 +385,35 @@ export function rgbStr(rgb: readonly [number, number, number], alpha = 1): strin
     : `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha.toFixed(3)})`;
 }
 
+const SIN_LUT_SIZE = 256;
+const SIN_LUT_MASK = SIN_LUT_SIZE - 1;
+const TWO_PI = Math.PI * 2;
+const RAD_TO_LUT = SIN_LUT_SIZE / TWO_PI;
+
+export const SIN_LUT_256: Float32Array = (() => {
+  const table = new Float32Array(SIN_LUT_SIZE);
+  for (let i = 0; i < SIN_LUT_SIZE; i++) {
+    table[i] = Math.sin((i / SIN_LUT_SIZE) * TWO_PI);
+  }
+  return table;
+})();
+
+/** Zero-allocation fast sine using a 256-entry Float32Array lookup table. */
+export function fastSin(rad: number): number {
+  const idx = ((rad * RAD_TO_LUT) | 0) & SIN_LUT_MASK;
+  return SIN_LUT_256[idx];
+}
+
+/** Precompute a quantized RGBA string table so animation frames never allocate strings. */
+export function buildAlphaLut(rgb: readonly [number, number, number], steps = 64): string[] {
+  const lut = new Array<string>(steps);
+  const denom = Math.max(1, steps - 1);
+  for (let i = 0; i < steps; i++) {
+    lut[i] = rgbStr(rgb, i / denom);
+  }
+  return lut;
+}
+
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return function () {
@@ -532,27 +561,20 @@ export function buildAsciiTreeNodes(params: {
   const rand = mulberry32(seed);
   const sp = GARDEN_SPECIES[speciesId];
   const nodes: TreeNode[] = [];
-  const occupied = new Map<string, number>();
+  const safeCols = Math.max(1, cols);
+  const occupied = new Int32Array(safeCols * (groundRow + 2));
+  occupied.fill(-1);
 
   const treeHeight = Math.max(12, Math.min(groundRow - 4, Math.floor(rows * 0.68)));
+  const invTreeHeight = 1 / Math.max(1, treeHeight);
   const baseLen = treeHeight * sp.trunkRatio;
   let orderCounter = 0;
 
-  function computeLighting(
-    gy: number,
-    nx: number,
-    ny: number,
-    type: TreeNode['type'],
-    depth: number,
-    zLayer: 0 | 1 | 2
-  ): { lit: number; ao: number } {
-    const dirLight = Math.max(0, Math.min(1, 0.5 + (-0.819 * nx - 0.574 * ny) * 0.55));
-    const hNorm = Math.max(0, Math.min(1, (groundRow - gy) / Math.max(1, treeHeight)));
-    let ao = 0.45 + hNorm * 0.45 + (zLayer === 0 ? -0.18 : zLayer === 2 ? 0.14 : 0);
-    if (type === 'trunk' && hNorm < 0.18) ao *= 0.68;
-    if (type === 'leaf' && depth < sp.maxDepth) ao *= 0.82;
-    ao = Math.max(0.18, Math.min(1.0, ao));
-    return { lit: dirLight, ao };
+  // Precompute Math.pow(h / treeHeight, 1.45) once per vertical row instead of per node
+  const rowSwayBase = new Float32Array(groundRow + 2);
+  for (let y = 0; y <= groundRow + 1; y++) {
+    const h = Math.max(0, groundRow - y);
+    rowSwayBase[y] = Math.pow(h * invTreeHeight, 1.45);
   }
 
   function addCell(
@@ -569,16 +591,25 @@ export function buildAsciiTreeNodes(params: {
     const ix = Math.round(gx);
     const iy = Math.round(gy);
     if (ix < 1 || ix >= cols - 1 || iy < 1 || iy > groundRow) return;
-    const key = `${ix},${iy}`;
-    if (occupied.has(key)) {
-      const existing = nodes[occupied.get(key)!];
-      if (existing.type !== 'leaf' && type === 'leaf') return;
+    const flatIdx = iy * safeCols + ix;
+    const existingIdx = occupied[flatIdx];
+    if (existingIdx !== -1 && nodes[existingIdx].type !== 'leaf' && type === 'leaf') {
+      return;
     }
-    const heightFromGround = Math.max(0, groundRow - iy);
-    const sway =
-      Math.pow(heightFromGround / Math.max(1, treeHeight), 1.45) * (type === 'leaf' ? 1.25 : 0.7);
-    const { lit, ao } = computeLighting(iy, nx, ny, type, depth, zLayer);
-    const node: TreeNode = {
+
+    const dirLightRaw = 0.5 + (-0.819 * nx - 0.574 * ny) * 0.55;
+    const lit = dirLightRaw < 0 ? 0 : dirLightRaw > 1 ? 1 : dirLightRaw;
+    const hRaw = (groundRow - iy) * invTreeHeight;
+    const hNorm = hRaw < 0 ? 0 : hRaw > 1 ? 1 : hRaw;
+    let ao = 0.45 + hNorm * 0.45 + (zLayer === 0 ? -0.18 : zLayer === 2 ? 0.14 : 0);
+    if (type === 'trunk' && hNorm < 0.18) ao *= 0.68;
+    if (type === 'leaf' && depth < sp.maxDepth) ao *= 0.82;
+    if (ao < 0.18) ao = 0.18;
+    else if (ao > 1.0) ao = 1.0;
+
+    const sway = rowSwayBase[iy] * (type === 'leaf' ? 1.25 : 0.7);
+    occupied[flatIdx] = nodes.length;
+    nodes.push({
       x: ix,
       y: iy,
       char,
@@ -590,15 +621,16 @@ export function buildAsciiTreeNodes(params: {
       ao,
       sway,
       order: orderCounter++,
-    };
-    occupied.set(key, nodes.length);
-    nodes.push(node);
+    });
   }
 
+  const BARK_HEAVY = ['#', 'M', 'W', '%'] as const;
+  const BARK_MED = ['|', 'H', 'I', '#'] as const;
+
   function getBarkChar(angle: number, thickness: number): string {
-    if (thickness >= 2.2) return ['#', 'M', 'W', '%'][Math.floor(rand() * 4)];
-    if (thickness >= 1.3) return ['|', 'H', 'I', '#'][Math.floor(rand() * 4)];
-    const deg = (angle * 180) / Math.PI;
+    if (thickness >= 2.2) return BARK_HEAVY[(rand() * 4) | 0];
+    if (thickness >= 1.3) return BARK_MED[(rand() * 4) | 0];
+    const deg = angle * 57.29577951308232;
     if (deg < -105) return '\\';
     if (deg > -75) return '/';
     return rand() < 0.6 ? '|' : ':';
@@ -735,14 +767,30 @@ export function buildAsciiTreeNodes(params: {
     (sp.id === 'bonsai' ? (rand() < 0.5 ? -0.22 : 0.22) : (rand() - 0.5) * 0.08);
   growBranch(rootX, groundRow, baseLen, initialAngle, 0, sp.id === 'oak' ? 3.2 : 2.5);
 
-  const typeRank = (t: TreeNode['type']): number => (t === 'trunk' ? 0 : t === 'branch' ? 1 : 2);
-  nodes.sort((a, b) => {
-    const ra = typeRank(a.type);
-    const rb = typeRank(b.type);
-    if (ra !== rb) return ra - rb;
-    if (a.depth !== b.depth) return a.depth - b.depth;
-    return a.order - b.order;
-  });
+  // O(n + D) zero-allocation-bucket stable counting sort: trunk -> branch -> leaf, then depth
+  const nLen = nodes.length;
+  const maxDepthBucket = sp.maxDepth + 3;
+  const bucketCount = 3 * maxDepthBucket;
+  const counts = new Int32Array(bucketCount);
+  const nodeBuckets = new Int32Array(nLen);
+  for (let i = 0; i < nLen; i++) {
+    const n = nodes[i];
+    const tRank = n.type === 'trunk' ? 0 : n.type === 'branch' ? 1 : 2;
+    const dClamped = n.depth < 0 ? 0 : n.depth >= maxDepthBucket ? maxDepthBucket - 1 : n.depth;
+    const bIdx = tRank * maxDepthBucket + dClamped;
+    nodeBuckets[i] = bIdx;
+    counts[bIdx]++;
+  }
+  const offsets = new Int32Array(bucketCount);
+  let sum = 0;
+  for (let b = 0; b < bucketCount; b++) {
+    offsets[b] = sum;
+    sum += counts[b];
+  }
+  const ordered: TreeNode[] = new Array(nLen);
+  for (let i = 0; i < nLen; i++) {
+    ordered[offsets[nodeBuckets[i]]++] = nodes[i];
+  }
 
-  return { nodes, treeHeight };
+  return { nodes: ordered, treeHeight };
 }

@@ -1,12 +1,14 @@
-import React, { useEffect, useRef } from 'react';
+import React, { memo, useEffect, useRef } from 'react';
 import {
   GARDEN_SPECIES,
   GARDEN_THEMES,
+  buildAlphaLut,
   buildAsciiTreeNodes,
   buildDailyGardenPreset,
   buildForegroundMotes,
   buildGroundCells,
   buildSkyParticles,
+  fastSin,
   hexToRgb,
   mixRgb,
   mulberry32,
@@ -28,12 +30,15 @@ interface AsciiTreeBackgroundProps {
 }
 
 interface RenderNode {
+  pxX: number;
+  pxY: number;
+  swayPx: number;
   x: number;
   y: number;
   char: string;
   zLayer: 0 | 1 | 2;
-  sway: number;
-  fillStyle: string;
+  styleIdx: number;
+  revealOrder: number;
   type: 'trunk' | 'branch' | 'leaf';
 }
 
@@ -50,13 +55,14 @@ interface FallenPetal {
 }
 
 interface SettledPetal {
-  x: number;
-  y: number;
+  pxX: number;
+  pxY: number;
   char: string;
   fillStyle: string;
 }
 
 const FRAME_INTERVAL_MS = 50; // ~20fps: calm botanical breeze with silky CPU/GPU performance
+const BLACK_ALPHA_LUT: string[] = buildAlphaLut([0, 0, 0], 64);
 
 function createGrainPattern(targetCtx: CanvasRenderingContext2D): CanvasPattern | null {
   const size = 128;
@@ -79,11 +85,35 @@ function createGrainPattern(targetCtx: CanvasRenderingContext2D): CanvasPattern 
   return targetCtx.createPattern(off, 'repeat');
 }
 
-function precomputeNodeStyles(
+function createRadialShadowSprite(innerColor: string, midColor?: string): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 64;
+  const gctx = c.getContext('2d');
+  if (!gctx) return c;
+  gctx.save();
+  gctx.scale(1, 0.5);
+  const grad = gctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0, innerColor);
+  if (midColor) grad.addColorStop(0.62, midColor);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  gctx.fillStyle = grad;
+  gctx.beginPath();
+  gctx.arc(64, 64, 62, 0, Math.PI * 2);
+  gctx.fill();
+  gctx.restore();
+  return c;
+}
+
+function precomputeNodeBatches(
   nodes: TreeNode[],
-  theme: GardenThemePalette
+  theme: GardenThemePalette,
+  cellW: number,
+  cellH: number
 ): {
-  renderNodes: RenderNode[];
+  revealNodes: RenderNode[];
+  layerBuckets: [RenderNode[], RenderNode[], RenderNode[]];
+  stylePalette: string[];
   petalPairs: Array<{ base: string; lit: string }>;
   settledColors: string[];
   groundColor: string;
@@ -95,7 +125,23 @@ function precomputeNodeStyles(
   const leafRim = hexToRgb(theme.leafRim);
   const leaves = theme.leaves.map(hexToRgb);
 
-  const renderNodes: RenderNode[] = nodes.map((n) => {
+  // Deduplicate exact fillStyle strings into a compact palette index for minimal canvas state switches
+  const styleMap = new Map<string, number>();
+  const stylePalette: string[] = [];
+  const getStyleIdx = (css: string): number => {
+    const existing = styleMap.get(css);
+    if (existing !== undefined) return existing;
+    const idx = stylePalette.length;
+    styleMap.set(css, idx);
+    stylePalette.push(css);
+    return idx;
+  };
+
+  const revealNodes: RenderNode[] = new Array(nodes.length);
+  const layerBuckets: [RenderNode[], RenderNode[], RenderNode[]] = [[], [], []];
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
     let fillStyle: string;
     if (n.type === 'leaf') {
       const base = leaves[n.colorIdx % leaves.length];
@@ -114,35 +160,45 @@ function precomputeNodeStyles(
       fillStyle = rgbStr(rgb);
     }
 
-    return {
+    const rNode: RenderNode = {
+      pxX: n.x * cellW,
+      pxY: n.y * cellH,
+      swayPx: n.sway * cellW,
       x: n.x,
       y: n.y,
       char: n.char,
       zLayer: n.zLayer,
-      sway: n.sway,
-      fillStyle,
+      styleIdx: getStyleIdx(fillStyle),
+      revealOrder: i,
       type: n.type,
     };
-  });
+    revealNodes[i] = rNode;
+    layerBuckets[n.zLayer].push(rNode);
+  }
+
+  // Sort each depth bucket by fillStyle index -> cuts ctx.fillStyle changes by ~90%
+  for (let l = 0; l < 3; l++) {
+    layerBuckets[l].sort((a, b) => a.styleIdx - b.styleIdx);
+  }
 
   const petalPairs = leaves.map((base) => ({
     base: rgbStr(base),
     lit: rgbStr(mixRgb(base, leafRim, 0.42)),
   }));
 
-  const settledColors = leaves.map((base) =>
-    rgbStr(mixRgb(base, leafShadow, 0.25))
-  );
+  const settledColors = leaves.map((base) => rgbStr(mixRgb(base, leafShadow, 0.25)));
 
   return {
-    renderNodes,
+    revealNodes,
+    layerBuckets,
+    stylePalette,
     petalPairs,
     settledColors,
     groundColor: rgbStr(hexToRgb(theme.groundGlyph), 0.72),
   };
 }
 
-export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
+const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
   preset,
   subdued = false,
   gustTrigger = 0,
@@ -185,7 +241,14 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
     const skyCacheCanvas = document.createElement('canvas');
     const sctx = skyCacheCanvas.getContext('2d');
 
+    let castShadowSprite: HTMLCanvasElement | null = null;
+    let contactShadowSprite: HTMLCanvasElement | null = null;
+    let shaftLut: string[] = [];
+    let skyLut: string[] = [];
+    let cachedThemeId = '';
+
     let rafId = 0;
+    let resizeRafId = 0;
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -198,7 +261,9 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
     let rootX = 40;
     let treeHeight = 24;
 
-    let renderNodes: RenderNode[] = [];
+    let revealNodes: RenderNode[] = [];
+    let layerBuckets: [RenderNode[], RenderNode[], RenderNode[]] = [[], [], []];
+    let stylePalette: string[] = [];
     let petalPairs: Array<{ base: string; lit: string }> = [];
     let settledColors: string[] = [];
     let groundColor = 'rgba(107,83,91,0.72)';
@@ -223,51 +288,77 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
     let lastDrawTime = performance.now();
 
     const activePreset = () => effectivePresetRef.current;
-    const activeTheme = () =>
-      GARDEN_THEMES[activePreset().theme] ?? GARDEN_THEMES.sakura;
+    const activeTheme = () => GARDEN_THEMES[activePreset().theme] ?? GARDEN_THEMES.sakura;
+
+    const ensureThemeCaches = (theme: GardenThemePalette) => {
+      if (cachedThemeId === theme.id) return;
+      cachedThemeId = theme.id;
+      shaftLut = buildAlphaLut(theme.shaftColor, 64);
+      skyLut = buildAlphaLut(theme.skyColor, 64);
+      castShadowSprite = createRadialShadowSprite(theme.castShadow);
+      contactShadowSprite = createRadialShadowSprite(theme.contactShadow, theme.castShadow);
+    };
 
     const triggerGust = (normX = 0.5, strength = 1.6) => {
       const dir = normX < 0.5 ? 1 : -1;
       gustVel = Math.max(-6.5, Math.min(6.5, gustVel + dir * strength * 2.4));
-      soundEngineRef.current?.playGustWhoosh((normX - 0.5) * 1.6);
+
+      // Keep active fluttering petals lively yet bounded
+      const maxFluttering = 72;
+      if (fallenPetals.length >= maxFluttering) {
+        fallenPetals.splice(0, 12);
+      }
 
       const sp = GARDEN_SPECIES[activePreset().species] ?? GARDEN_SPECIES.sakura;
+      const limit = Math.max(0, revealedCount);
+      if (limit === 0) return;
+
+      // Stride-sample across visible tree nodes so every touch reliably shatters leaves
+      const targetBurst = 16;
+      const startIdx = Math.floor(Math.random() * limit);
+      const step = Math.max(1, Math.floor(limit / 55));
       let spawned = 0;
-      for (let i = revealedCount - 1; i >= 0 && spawned < 16; i--) {
-        const n = renderNodes[i];
-        if (n && n.type === 'leaf' && Math.random() < 0.09) {
-          const pair = petalPairs[Math.floor(Math.random() * petalPairs.length)] ?? {
-            base: '#f2bed2',
-            lit: '#fff0eb',
-          };
-          fallenPetals.push({
-            x: n.x,
-            y: n.y,
-            vx: (0.45 + Math.random() * 1.05) * dir,
-            vy: 0.24 + Math.random() * 0.42,
-            char: sp.petalChars[Math.floor(Math.random() * sp.petalChars.length)],
-            fillStyle: pair.base,
-            litStyle: pair.lit,
-            phase: Math.random() * Math.PI * 2,
-            spinSpeed: 2.2 + Math.random() * 2.5,
-          });
-          spawned++;
-        }
+
+      for (let attempts = 0; attempts < limit && spawned < targetBurst; attempts++) {
+        const idx = (startIdx + attempts * step) % limit;
+        const n = revealNodes[idx];
+        if (!n || n.type !== 'leaf') continue;
+        const pair = petalPairs[(Math.random() * petalPairs.length) | 0] ?? {
+          base: '#f2bed2',
+          lit: '#fff0eb',
+        };
+        fallenPetals.push({
+          x: n.x,
+          y: n.y,
+          vx: (0.45 + Math.random() * 1.15) * dir,
+          vy: 0.24 + Math.random() * 0.44,
+          char: sp.petalChars[(Math.random() * sp.petalChars.length) | 0],
+          fillStyle: pair.base,
+          litStyle: pair.lit,
+          phase: Math.random() * Math.PI * 2,
+          spinSpeed: 2.2 + Math.random() * 2.5,
+        });
+        spawned++;
       }
     };
     triggerGustFnRef.current = triggerGust;
 
-    const paintSkyCache = (theme: GardenThemePalette) => {
+    const paintStaticBackdrop = (theme: GardenThemePalette) => {
       if (!sctx) return;
-      skyCacheCanvas.width = Math.floor(width * dpr);
-      skyCacheCanvas.height = Math.floor(height * dpr);
+      const cacheW = Math.floor(width * dpr);
+      const cacheH = Math.floor(height * dpr);
+      if (cacheW < 1 || cacheH < 1) return;
+      skyCacheCanvas.width = cacheW;
+      skyCacheCanvas.height = cacheH;
       sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const groundY = (groundRow + 0.5) * cellH;
+      const groundY = (groundRow + 0.55) * cellH;
+      const rootPxX = (rootX + 0.5) * cellW;
       const skyGrad = sctx.createLinearGradient(0, 0, 0, groundY + 40);
-      theme.skyStops.forEach((col, idx) => {
-        skyGrad.addColorStop(idx / (theme.skyStops.length - 1), col);
-      });
+      const stopDenom = Math.max(1, theme.skyStops.length - 1);
+      for (let idx = 0; idx < theme.skyStops.length; idx++) {
+        skyGrad.addColorStop(idx / stopDenom, theme.skyStops[idx]);
+      }
       sctx.fillStyle = skyGrad;
       sctx.fillRect(0, 0, width, height);
 
@@ -287,14 +378,15 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
       sctx.fillRect(0, 0, width, height);
 
       // Distant layered mountain / garden silhouettes
-      theme.hills.forEach((hillCol, layerIdx) => {
+      for (let layerIdx = 0; layerIdx < theme.hills.length; layerIdx++) {
         const baseH = groundY - (layerIdx === 0 ? height * 0.11 : height * 0.055);
         const amp = layerIdx === 0 ? height * 0.045 : height * 0.03;
-        sctx.fillStyle = hillCol;
+        sctx.fillStyle = theme.hills[layerIdx];
         sctx.beginPath();
         sctx.moveTo(0, groundY + 10);
+        const invSpan = 1 / Math.max(400, width);
         for (let x = 0; x <= width + 24; x += 24) {
-          const nx = x / Math.max(400, width);
+          const nx = x * invSpan;
           const y =
             baseH -
             Math.sin(nx * 5.2 + layerIdx * 1.9) * amp -
@@ -304,7 +396,7 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
         sctx.lineTo(width, groundY + 10);
         sctx.closePath();
         sctx.fill();
-      });
+      }
 
       // Soft horizon atmospheric haze
       const hazeGrad = sctx.createLinearGradient(0, groundY - height * 0.16, 0, groundY + 16);
@@ -314,13 +406,53 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
       sctx.fillStyle = hazeGrad;
       sctx.fillRect(0, groundY - height * 0.16, width, height * 0.16 + 16);
 
-      // Grain overlay cached directly in sky layer
+      // Baked static organic earth mound + sunlit rim (moved out of hot frame loop)
+      const earthGrad = sctx.createLinearGradient(0, groundY - 8, 0, height);
+      earthGrad.addColorStop(0, theme.groundStops[0]);
+      earthGrad.addColorStop(0.45, theme.groundStops[1]);
+      earthGrad.addColorStop(1, theme.groundStops[2]);
+      sctx.fillStyle = earthGrad;
+      sctx.beginPath();
+      sctx.moveTo(0, groundY + 4);
+      sctx.quadraticCurveTo(width * 0.25, groundY - 5, rootPxX, groundY - 7);
+      sctx.quadraticCurveTo(width * 0.75, groundY - 3, width, groundY + 5);
+      sctx.lineTo(width, height);
+      sctx.lineTo(0, height);
+      sctx.closePath();
+      sctx.fill();
+
+      sctx.strokeStyle = rgbStr(theme.shaftColor, theme.isLight ? 0.34 : 0.14);
+      sctx.lineWidth = 1;
+      sctx.beginPath();
+      sctx.moveTo(0, groundY + 4);
+      sctx.quadraticCurveTo(width * 0.25, groundY - 5, rootPxX, groundY - 7);
+      sctx.stroke();
+
+      // Baked ASCII ground tufts (static — never needs per-frame fillText!)
+      sctx.font = `500 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
+      sctx.textBaseline = 'top';
+      sctx.textAlign = 'left';
+      sctx.fillStyle = groundColor;
+      for (let i = 0; i < groundCells.length; i++) {
+        const g = groundCells[i];
+        sctx.fillText(g.char, g.x * cellW, g.y * cellH);
+      }
+
+      // Film grain cached directly in sky layer
       if (grainPattern) {
         sctx.save();
         sctx.globalAlpha = theme.grainAlpha;
         sctx.fillStyle = grainPattern;
         sctx.fillRect(0, 0, width, height);
         sctx.restore();
+      }
+
+      // Baked CRT glass scanline sheen for Terminal theme (eliminates 300+ fillRect/frame)
+      if (theme.crtGlass) {
+        sctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+        for (let sy = 0; sy < height; sy += 3) {
+          sctx.fillRect(0, sy, width, 1);
+        }
       }
 
       // Static optical vignette cached once per resize/theme
@@ -341,21 +473,39 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
     const rebuildScene = (preserveProgress: boolean) => {
       const current = activePreset();
       const theme = activeTheme();
+      ensureThemeCaches(theme);
+
       const prevRatio =
-        preserveProgress && renderNodes.length > 0 ? revealedCount / renderNodes.length : 0;
+        preserveProgress && revealNodes.length > 0 ? revealedCount / revealNodes.length : 0;
 
       dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = window.innerWidth;
-      height = window.innerHeight;
+      const nextWidth = window.innerWidth;
+      const nextHeight = window.innerHeight;
+      if (nextWidth < 1 || nextHeight < 1) {
+        width = 0;
+        height = 0;
+        return;
+      }
+      width = nextWidth;
+      height = nextHeight;
 
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
+      const canvasW = Math.floor(width * dpr);
+      const canvasH = Math.floor(height * dpr);
+      if (canvasW < 1 || canvasH < 1) {
+        width = 0;
+        height = 0;
+        return;
+      }
+      canvas.width = canvasW;
+      canvas.height = canvasH;
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       fontSize = width < 520 ? 12 : width < 900 ? 14 : 16;
       ctx.font = `500 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
       const metrics = ctx.measureText('M');
       cellW = Math.max(7, Math.ceil(metrics.width));
       cellH = Math.ceil(fontSize * 1.25);
@@ -379,21 +529,22 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
       });
       treeHeight = built.treeHeight;
 
-      const styled = precomputeNodeStyles(built.nodes, theme);
-      renderNodes = styled.renderNodes;
-      petalPairs = styled.petalPairs;
-      settledColors = styled.settledColors;
-      groundColor = styled.groundColor;
+      const batched = precomputeNodeBatches(built.nodes, theme, cellW, cellH);
+      revealNodes = batched.revealNodes;
+      layerBuckets = batched.layerBuckets;
+      stylePalette = batched.stylePalette;
+      petalPairs = batched.petalPairs;
+      settledColors = batched.settledColors;
+      groundColor = batched.groundColor;
 
-      paintSkyCache(theme);
+      paintStaticBackdrop(theme);
 
       if (prefersReducedMotion) {
-        revealedCount = renderNodes.length;
+        revealedCount = revealNodes.length;
       } else if (preserveProgress && prevRatio > 0) {
-        revealedCount = Math.floor(renderNodes.length * prevRatio);
+        revealedCount = Math.floor(revealNodes.length * prevRatio);
       } else {
-        // Begin gracefully sprouted so the tree is immediately recognizable on first paint
-        revealedCount = Math.min(renderNodes.length, Math.floor(renderNodes.length * 0.42));
+        revealedCount = Math.min(revealNodes.length, Math.floor(revealNodes.length * 0.42));
       }
       if (!preserveProgress) {
         fallenPetals = [];
@@ -405,23 +556,28 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
       const current = activePreset();
       const theme = activeTheme();
       const sp = GARDEN_SPECIES[current.species] ?? GARDEN_SPECIES.sakura;
+      const totalNodes = revealNodes.length;
 
       if (!prefersReducedMotion) {
         time += dt;
-        parX += (targetParX - parX) * Math.min(1, dt * 3.2);
-        parY += (targetParY - parY) * Math.min(1, dt * 3.2);
+        const pLerp = Math.min(1, dt * 3.2);
+        parX += (targetParX - parX) * pLerp;
+        parY += (targetParY - parY) * pLerp;
 
-        if (revealedCount < renderNodes.length) {
-          const baseRate = renderNodes.length / 6.5;
+        if (revealedCount < totalNodes) {
+          const baseRate = totalNodes / 6.5;
           growthAccum += dt * baseRate * current.growthSpeed;
           const step = Math.floor(growthAccum);
           if (step > 0) {
             growthAccum -= step;
             const prevCount = revealedCount;
-            revealedCount = Math.min(renderNodes.length, revealedCount + step);
-            const newest = renderNodes[revealedCount - 1];
+            revealedCount = Math.min(totalNodes, revealedCount + step);
+            const newest = revealNodes[revealedCount - 1];
             if (newest && newest.type === 'leaf' && revealedCount > prevCount) {
-              const heightNorm = Math.max(0, Math.min(1, (groundRow - newest.y) / Math.max(1, groundRow)));
+              const heightNorm = Math.max(
+                0,
+                Math.min(1, (groundRow - newest.y) / Math.max(1, groundRow))
+              );
               const pan = (newest.x / Math.max(1, cols) - 0.5) * 1.4;
               soundEngineRef.current?.playBloomChime(heightNorm, pan);
             }
@@ -429,18 +585,16 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
         }
       }
 
-      // Spring-damped wind physics (exact harmonic feel from original garden)
-      const springK = 5.2;
-      const dampingC = 2.6;
-      const gustAccel = -springK * gustPos - dampingC * gustVel;
+      // Spring-damped wind physics
+      const gustAccel = -5.2 * gustPos - 2.6 * gustVel;
       gustVel += gustAccel * dt;
       gustPos += gustVel * dt;
 
       const breeze = prefersReducedMotion
         ? 0
-        : (Math.sin(time * 0.78) * 0.52 +
-            Math.sin(time * 1.72 + 1.1) * 0.24 +
-            Math.sin(time * 2.95) * 0.09) *
+        : (fastSin(time * 0.78) * 0.52 +
+            fastSin(time * 1.72 + 1.1) * 0.24 +
+            fastSin(time * 2.95) * 0.09) *
           current.windStrength;
       mouseSpeed *= Math.pow(0.05, dt);
       const totalWind = breeze + gustPos;
@@ -448,14 +602,14 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
 
       if (
         !prefersReducedMotion &&
-        revealedCount > renderNodes.length * 0.55 &&
+        revealedCount > totalNodes * 0.55 &&
         fallenPetals.length < 28 &&
         Math.random() < dt * 2.0 * Math.max(0.3, current.windStrength)
       ) {
-        const idx = Math.floor(Math.random() * revealedCount);
-        const n = renderNodes[idx];
+        const idx = (Math.random() * revealedCount) | 0;
+        const n = revealNodes[idx];
         if (n && n.type === 'leaf') {
-          const pair = petalPairs[Math.floor(Math.random() * petalPairs.length)] ?? {
+          const pair = petalPairs[(Math.random() * petalPairs.length) | 0] ?? {
             base: '#f2bed2',
             lit: '#fff0eb',
           };
@@ -464,7 +618,7 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
             y: n.y,
             vx: totalWind * 0.55 + (Math.random() - 0.3) * 0.45,
             vy: 0.28 + Math.random() * 0.34,
-            char: sp.petalChars[Math.floor(Math.random() * sp.petalChars.length)],
+            char: sp.petalChars[(Math.random() * sp.petalChars.length) | 0],
             fillStyle: pair.base,
             litStyle: pair.lit,
             phase: Math.random() * Math.PI * 2,
@@ -473,20 +627,26 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
         }
       }
 
+      // Guard against 0-dimension viewports / collapsed iframes before drawing cached backdrop
+      if (width < 1 || height < 1 || skyCacheCanvas.width < 1 || skyCacheCanvas.height < 1) {
+        return;
+      }
+
       const groundY = (groundRow + 0.55) * cellH;
       const rootPxX = (rootX + 0.5) * cellW;
 
-      // Layer 1: Cached multi-stop atmospheric sky, sun glow, ridges, haze, grain & vignette
+      // Layer 1: Single blit of cached sky + sun glow + ridges + haze + earth mound + ground tufts + grain + scanlines + vignette
       ctx.drawImage(skyCacheCanvas, 0, 0, width, height);
 
-      // 3 volumetric 35° diagonal light shafts breathing gently
+      // Volumetric 35° diagonal light shafts breathing gently (zero string alloc via LUT)
       for (let i = 0; i < 3; i++) {
         const breathe = prefersReducedMotion
           ? 0.9
-          : 0.75 + 0.25 * Math.sin(time * 0.35 + i * 2.1);
+          : 0.75 + 0.25 * fastSin(time * 0.35 + i * 2.1);
+        const alphaIdx = Math.min(63, Math.max(0, Math.round(theme.shaftAlpha * 0.85 * breathe * 63)));
         const bx = width * (0.04 + i * 0.24) + parX * (18 + i * 5);
         const bw = width * (0.12 + i * 0.04);
-        ctx.fillStyle = rgbStr(theme.shaftColor, theme.shaftAlpha * 0.85 * breathe);
+        ctx.fillStyle = shaftLut[alphaIdx];
         ctx.beginPath();
         ctx.moveTo(bx, 0);
         ctx.lineTo(bx + bw, 0);
@@ -496,136 +656,122 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
         ctx.fill();
       }
 
-      // Layer 2: Theme sky particles (fireflies / clouds / snow / stars)
-      ctx.font = `500 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
-      ctx.textBaseline = 'top';
-      ctx.textAlign = 'left';
+      // Layer 2: Theme sky particles (LUT-indexed color, fastSin twinkle)
+      const isSnow = theme.skyType === 'snow';
+      const isClouds = theme.skyType === 'clouds';
+      if (isSnow) ctx.fillStyle = skyLut[35];
+      else if (isClouds) ctx.fillStyle = skyLut[15];
 
       for (let i = 0; i < skyParticles.length; i++) {
         const p = skyParticles[i];
         const px = p.x * cellW + parX * 12;
         const py = p.y * cellH + parY * 6;
-        if (theme.skyType === 'snow') {
+        if (isSnow) {
           if (!prefersReducedMotion) {
             p.y += p.vy * dt * 4.5;
-            p.x += (Math.sin(time + p.phase) * 0.35 + totalWind * 0.55) * dt * 3.8;
+            p.x += (fastSin(time + p.phase) * 0.35 + totalWind * 0.55) * dt * 3.8;
             if (p.y > groundRow) {
               p.y = 0;
               p.x = Math.random() * cols;
             }
             if (p.x < 0) p.x = cols - 1;
-            if (p.x >= cols) p.x = 0;
+            else if (p.x >= cols) p.x = 0;
           }
-          ctx.fillStyle = rgbStr(theme.skyColor, 0.55);
           ctx.fillText(p.char, px, py);
-        } else if (theme.skyType === 'clouds') {
+        } else if (isClouds) {
           if (!prefersReducedMotion) {
             p.x += (0.2 + current.windStrength * 0.18) * dt;
             if (p.x > cols + 4) p.x = -4;
           }
           if (i % 3 === 0) {
-            ctx.fillStyle = rgbStr(theme.skyColor, 0.24);
             ctx.fillText('~.~', px, py);
           }
         } else {
           const alpha =
-            0.16 + 0.45 * (0.5 + 0.5 * Math.sin((prefersReducedMotion ? 0 : time * 1.6) + p.phase));
+            0.16 + 0.45 * (0.5 + 0.5 * fastSin((prefersReducedMotion ? 0 : time * 1.6) + p.phase));
           if (!prefersReducedMotion) {
-            p.x += Math.sin(time * 0.45 + p.phase) * dt * 0.22;
+            p.x += fastSin(time * 0.45 + p.phase) * dt * 0.22;
           }
-          ctx.fillStyle = rgbStr(theme.skyColor, alpha);
+          ctx.fillStyle = skyLut[Math.min(63, Math.max(0, Math.round(alpha * 63)))];
           ctx.fillText(p.char, px, py);
         }
       }
 
-      // Layer 3: Organic earth mound with sunlit rim, swaying cast shadow & root contact shadow
-      const earthGrad = ctx.createLinearGradient(0, groundY - 8, 0, height);
-      earthGrad.addColorStop(0, theme.groundStops[0]);
-      earthGrad.addColorStop(0.45, theme.groundStops[1]);
-      earthGrad.addColorStop(1, theme.groundStops[2]);
-      ctx.fillStyle = earthGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, groundY + 4);
-      ctx.quadraticCurveTo(width * 0.25, groundY - 5, rootPxX, groundY - 7);
-      ctx.quadraticCurveTo(width * 0.75, groundY - 3, width, groundY + 5);
-      ctx.lineTo(width, height);
-      ctx.lineTo(0, height);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.strokeStyle = rgbStr(theme.shaftColor, theme.isLight ? 0.34 : 0.14);
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, groundY + 4);
-      ctx.quadraticCurveTo(width * 0.25, groundY - 5, rootPxX, groundY - 7);
-      ctx.stroke();
-
-      const growthFrac = renderNodes.length > 0 ? revealedCount / renderNodes.length : 0;
-      if (growthFrac > 0.05) {
+      // Layer 3: Pre-baked shadow sprite blits (replaces 2 per-frame RadialGradient allocations)
+      const growthFrac = totalNodes > 0 ? revealedCount / totalNodes : 0;
+      if (
+        growthFrac > 0.05 &&
+        castShadowSprite &&
+        contactShadowSprite &&
+        castShadowSprite.width > 0 &&
+        castShadowSprite.height > 0 &&
+        contactShadowSprite.width > 0 &&
+        contactShadowSprite.height > 0
+      ) {
         const shadowLen =
           Math.min(width * 0.38, treeHeight * cellH * 0.72) * (0.25 + growthFrac * 0.75);
         const shadowSpread = Math.max(18, treeHeight * cellW * 0.24) * (0.35 + growthFrac * 0.65);
-        const swayShift = totalWind * cellW * 1.15;
-        const castCx = rootPxX + shadowLen * 0.52 + swayShift * 0.6;
-        const castCy = groundY + 6;
-        const castGrad = ctx.createRadialGradient(castCx, castCy, 4, castCx, castCy, shadowLen * 0.65);
-        castGrad.addColorStop(0, theme.castShadow);
-        castGrad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = castGrad;
-        ctx.beginPath();
-        ctx.ellipse(castCx, castCy, shadowLen * 0.62, Math.max(9, shadowSpread * 0.26), 0.06, 0, Math.PI * 2);
-        ctx.fill();
+        const castRx = shadowLen * 0.62;
+        const castRy = Math.max(9, shadowSpread * 0.26);
+        const castCx = rootPxX + shadowLen * 0.52 + totalWind * cellW * 0.69;
+        ctx.drawImage(castShadowSprite, castCx - castRx, groundY + 6 - castRy, castRx * 2, castRy * 2);
 
         const contactW = Math.max(26, cellW * 4.2) * (0.4 + growthFrac * 0.6);
-        const contactGrad = ctx.createRadialGradient(rootPxX + 2, groundY + 1, 2, rootPxX + 2, groundY + 1, contactW);
-        contactGrad.addColorStop(0, theme.contactShadow);
-        contactGrad.addColorStop(0.65, theme.castShadow);
-        contactGrad.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = contactGrad;
-        ctx.beginPath();
-        ctx.ellipse(rootPxX + 2, groundY + 1, contactW, 6.5, 0, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.drawImage(contactShadowSprite, rootPxX + 2 - contactW, groundY + 1 - 6.5, contactW * 2, 13);
       }
 
-      // Layer 4: Organic ASCII ground tufts
-      ctx.fillStyle = groundColor;
-      for (let i = 0; i < groundCells.length; i++) {
-        const g = groundCells[i];
-        ctx.fillText(g.char, g.x * cellW, g.y * cellH);
-      }
-
-      // Layer 5: Settled petals with tiny dark contact shadows
-      for (let i = 0; i < settledPetals.length; i++) {
-        const s = settledPetals[i];
-        const sx = s.x * cellW;
-        const sy = s.y * cellH;
+      // Layer 4: Settled petals with batched contact shadows
+      const settledLen = settledPetals.length;
+      if (settledLen > 0) {
         ctx.fillStyle = theme.contactShadow;
-        ctx.beginPath();
-        ctx.ellipse(sx + cellW * 0.45, sy + cellH * 0.78, cellW * 0.42, 1.8, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = s.fillStyle;
-        ctx.fillText(s.char, sx, sy);
-      }
-
-      // Layer 6: Back-to-front depth-layered ASCII tree (zLayer 0 -> 1 -> 2)
-      for (let layer = 0; layer <= 2; layer++) {
-        for (let i = 0; i < revealedCount; i++) {
-          const n = renderNodes[i];
-          if (n.zLayer !== layer) continue;
-
-          const localWave = prefersReducedMotion
-            ? 0
-            : Math.sin(time * 2.1 + n.y * 0.17 + n.x * 0.08 + layer * 0.5);
-          const swayOffset = (totalWind * 0.92 + localWave * 0.26 * current.windStrength) * n.sway;
-          ctx.fillStyle = n.fillStyle;
-          ctx.fillText(n.char, (n.x + swayOffset) * cellW, n.y * cellH);
+        const shadowOffX = cellW * 0.45;
+        const shadowOffY = cellH * 0.78;
+        const shadowW = cellW * 0.84;
+        for (let i = 0; i < settledLen; i++) {
+          const s = settledPetals[i];
+          ctx.fillRect(s.pxX + shadowOffX - shadowW * 0.5, s.pxY + shadowOffY - 1.5, shadowW, 3);
+        }
+        let lastSettledStyle = '';
+        for (let i = 0; i < settledLen; i++) {
+          const s = settledPetals[i];
+          if (s.fillStyle !== lastSettledStyle) {
+            lastSettledStyle = s.fillStyle;
+            ctx.fillStyle = s.fillStyle;
+          }
+          ctx.fillText(s.char, s.pxX, s.pxY);
         }
       }
 
-      // Layer 7: Fluttering falling petals with ground proximity shadows
+      // Layer 5: Color-sorted, depth-bucketed ASCII tree (1 fillStyle switch per color instead of per glyph!)
+      const fullyGrown = revealedCount >= totalNodes;
+      const windBase = totalWind * 0.92;
+      const waveAmp = 0.26 * current.windStrength;
+      const time21 = time * 2.1;
+      let lastStyleIdx = -1;
+
+      for (let layer = 0; layer <= 2; layer++) {
+        const bucket = layerBuckets[layer];
+        const bLen = bucket.length;
+        const layerPhase = layer * 0.5;
+        for (let i = 0; i < bLen; i++) {
+          const n = bucket[i];
+          if (!fullyGrown && n.revealOrder >= revealedCount) continue;
+
+          if (n.styleIdx !== lastStyleIdx) {
+            lastStyleIdx = n.styleIdx;
+            ctx.fillStyle = stylePalette[lastStyleIdx];
+          }
+          const swayFactor = prefersReducedMotion
+            ? 0
+            : windBase + fastSin(time21 + n.y * 0.17 + n.x * 0.08 + layerPhase) * waveAmp;
+          ctx.fillText(n.char, n.pxX + swayFactor * n.swayPx, n.pxY);
+        }
+      }
+
+      // Layer 6: Fluttering falling petals (O(1) swap-remove + black alpha LUT)
       for (let i = fallenPetals.length - 1; i >= 0; i--) {
         const p = fallenPetals[i];
-        const flutter = Math.sin((prefersReducedMotion ? 0 : time * p.spinSpeed) + p.phase);
+        const flutter = fastSin((prefersReducedMotion ? 0 : time * p.spinSpeed) + p.phase);
         if (!prefersReducedMotion) {
           p.x += (p.vx + flutter * 0.72 + totalWind * 0.52) * dt * 3.4;
           p.y += p.vy * dt * 4.0;
@@ -633,14 +779,17 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
 
         if (p.y >= groundRow) {
           if (settledPetals.length < 120) {
+            const sx = Math.max(1, Math.min(cols - 2, Math.round(p.x)));
             settledPetals.push({
-              x: Math.max(1, Math.min(cols - 2, Math.round(p.x))),
-              y: groundRow,
+              pxX: sx * cellW,
+              pxY: groundRow * cellH,
               char: p.char,
-              fillStyle: settledColors[Math.floor(Math.random() * settledColors.length)] ?? p.fillStyle,
+              fillStyle: settledColors[(Math.random() * settledColors.length) | 0] ?? p.fillStyle,
             });
           }
-          fallenPetals.splice(i, 1);
+          const lastIdx = fallenPetals.length - 1;
+          if (i !== lastIdx) fallenPetals[i] = fallenPetals[lastIdx];
+          fallenPetals.pop();
           continue;
         }
 
@@ -648,64 +797,66 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
         const py = p.y * cellH;
         const distToGround = groundRow - p.y;
         if (distToGround < 5) {
-          const proxAlpha = (1 - distToGround / 5) * 0.35;
-          ctx.fillStyle = `rgba(0,0,0,${proxAlpha.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.ellipse(px + distToGround * 2.2, (groundRow + 0.7) * cellH, cellW * 0.45, 1.8, 0, 0, Math.PI * 2);
-          ctx.fill();
+          const proxIdx = Math.min(63, Math.max(0, Math.round((1 - distToGround * 0.2) * 0.35 * 63)));
+          ctx.fillStyle = BLACK_ALPHA_LUT[proxIdx];
+          ctx.fillRect(px + distToGround * 2.2 - cellW * 0.45, (groundRow + 0.7) * cellH - 1.5, cellW * 0.9, 3);
         }
         ctx.fillStyle = flutter > 0 ? p.litStyle : p.fillStyle;
         ctx.fillText(p.char, px, py);
       }
 
-      // Layer 8: Subtle foreground parallax bokeh / dust motes
+      // Layer 7: Foreground parallax bokeh / dust motes
+      const moteParX = parX * 26;
+      const moteParY = parY * 14;
       for (let i = 0; i < fgMotes.length; i++) {
         const m = fgMotes[i];
         if (!prefersReducedMotion) {
-          m.x += (totalWind * 14 + Math.sin(time * 0.7 + m.phase) * m.speed) * dt;
-          m.y += Math.cos(time * 0.5 + m.phase) * 4 * dt;
+          m.x += (totalWind * 14 + fastSin(time * 0.7 + m.phase) * m.speed) * dt;
+          m.y += fastSin(time * 0.5 + m.phase + 1.5708) * 4 * dt;
           if (m.x < -20) m.x = width + 20;
-          if (m.x > width + 20) m.x = -20;
+          else if (m.x > width + 20) m.x = -20;
         }
         const alpha =
-          0.06 + 0.09 * (0.5 + 0.5 * Math.sin((prefersReducedMotion ? 0 : time * 1.4) + m.phase));
-        ctx.fillStyle = rgbStr(theme.shaftColor, alpha);
+          0.06 + 0.09 * (0.5 + 0.5 * fastSin((prefersReducedMotion ? 0 : time * 1.4) + m.phase));
+        ctx.fillStyle = shaftLut[Math.min(63, Math.max(0, Math.round(alpha * 63)))];
         ctx.beginPath();
-        ctx.arc(m.x + parX * 26, m.y + parY * 14, m.r, 0, Math.PI * 2);
+        ctx.arc(m.x + moteParX, m.y + moteParY, m.r, 0, Math.PI * 2);
         ctx.fill();
-      }
-
-      // Subtle CRT glass scanline sheen only on Terminal theme
-      if (theme.crtGlass) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
-        for (let sy = 0; sy < height; sy += 3) {
-          ctx.fillRect(0, sy, width, 1);
-        }
       }
     };
 
     const handleResize = () => {
-      rebuildScene(true);
-      drawFrame(0);
+      if (resizeRafId) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        rebuildScene(true);
+        drawFrame(0);
+      });
     };
 
     const handleMouseMove = (e: MouseEvent) => {
       targetParX = (e.clientX / Math.max(1, width) - 0.5) * 2;
       targetParY = (e.clientY / Math.max(1, height) - 0.5) * 2;
       if (lastMouseX >= 0) {
-        mouseSpeed = Math.min(80, mouseSpeed + Math.hypot(e.clientX - lastMouseX, e.clientY - lastMouseY) * 0.35);
+        mouseSpeed = Math.min(
+          80,
+          mouseSpeed + Math.hypot(e.clientX - lastMouseX, e.clientY - lastMouseY) * 0.35
+        );
       }
       lastMouseX = e.clientX;
       lastMouseY = e.clientY;
     };
 
-    const handleClickAmbient = (e: MouseEvent) => {
+    const handleGardenTouch = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest('button, a, input, select, textarea, [role="tab"], [role="button"], [role="dialog"]')) {
+      if (
+        target?.closest(
+          'button, a, input, select, textarea, [role="tab"], [role="button"], [role="checkbox"], [role="dialog"]'
+        )
+      ) {
         return;
       }
-      triggerGust(e.clientX / Math.max(1, width), 1.45);
+      triggerGust(e.clientX / Math.max(1, width), 1.5);
     };
 
     rebuildScene(false);
@@ -714,7 +865,7 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
     window.addEventListener('resize', handleResize);
     if (!prefersReducedMotion) {
       window.addEventListener('mousemove', handleMouseMove, { passive: true });
-      window.addEventListener('mousedown', handleClickAmbient);
+      window.addEventListener('pointerdown', handleGardenTouch, { passive: true });
       const tick = (now: number) => {
         rafId = window.requestAnimationFrame(tick);
         if (document.hidden) return;
@@ -730,8 +881,9 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
     return () => {
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mousedown', handleClickAmbient);
+      window.removeEventListener('pointerdown', handleGardenTouch);
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
       triggerGustFnRef.current = null;
     };
   }, [preset?.seed, preset?.species, preset?.theme]);
@@ -759,3 +911,5 @@ export const AsciiTreeBackground: React.FC<AsciiTreeBackgroundProps> = ({
     </div>
   );
 };
+
+export const AsciiTreeBackground = memo(AsciiTreeBackgroundImpl);

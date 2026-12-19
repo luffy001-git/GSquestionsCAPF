@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   GARDEN_SPECIES_ORDER,
   GARDEN_THEME_ORDER,
+  buildAlphaLut,
   buildAsciiTreeNodes,
   buildDailyGardenPreset,
   buildForegroundMotes,
   buildGroundCells,
   buildSkyParticles,
+  fastSin,
   hexToRgb,
   mixRgb,
   mulberry32,
@@ -136,4 +138,20 @@ test('buildAsciiTreeNodes generates sorted, bounded trunk/branch/leaf nodes for 
     assert.ok(hasTrunk, `Missing trunk for ${speciesId}`);
     assert.ok(hasLeaf, `Missing foliage for ${speciesId}`);
   }
+});
+
+test('fastSin LUT matches Math.sin accurately across positive and negative angles', () => {
+  for (let i = -32; i <= 32; i++) {
+    const rad = i * 0.37;
+    const err = Math.abs(fastSin(rad) - Math.sin(rad));
+    assert.ok(err < 0.03, `fastSin error too large at ${rad}: ${err}`);
+  }
+});
+
+test('buildAlphaLut generates quantized RGBA lookup entries spanning [0, 1]', () => {
+  const lut = buildAlphaLut([255, 200, 150], 11);
+  assert.equal(lut.length, 11);
+  assert.equal(lut[0], 'rgba(255,200,150,0.000)');
+  assert.equal(lut[5], 'rgba(255,200,150,0.500)');
+  assert.equal(lut[10], 'rgb(255,200,150)');
 });

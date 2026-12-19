@@ -270,6 +270,7 @@ export default function App() {
   const [gardenGustTrigger, setGardenGustTrigger] = useState(0);
   const [gardenSoundEnabled, setGardenSoundEnabled] = useState(false);
   const gardenSoundRef = useRef<GardenSoundEngine | null>(null);
+  const gardenPresetReqIdRef = useRef(0);
   if (typeof window !== 'undefined' && !gardenSoundRef.current) {
     gardenSoundRef.current = new GardenSoundEngine();
   }
@@ -376,13 +377,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const engine = gardenSoundRef.current;
+    const unsub = engine ? engine.subscribe((enabled) => setGardenSoundEnabled(enabled)) : undefined;
     return () => {
-      gardenSoundRef.current?.dispose();
+      unsub?.();
+      engine?.dispose();
     };
   }, []);
 
   const applyGardenPreset = useCallback(
     (patch: { theme?: GardenThemeId; species?: GardenSpeciesId; seed?: number }) => {
+      const reqId = ++gardenPresetReqIdRef.current;
       const nextQuery = {
         theme: patch.theme ?? gardenPreset.theme,
         species: patch.species ?? gardenPreset.species,
@@ -393,7 +398,11 @@ export default function App() {
       const t = GARDEN_THEMES[nextQuery.theme] ?? GARDEN_THEMES.sakura;
       gardenSoundRef.current?.setThemeAudio(t.scale, t.padRoot);
       fetchGardenPreset(undefined, nextQuery)
-        .then((remote) => setGardenPreset(remote))
+        .then((remote) => {
+          if (reqId === gardenPresetReqIdRef.current) {
+            setGardenPreset(remote);
+          }
+        })
         .catch(() => {
           // Local deterministic preset already applied
         });
@@ -401,10 +410,28 @@ export default function App() {
     [gardenPreset.seed, gardenPreset.species, gardenPreset.theme]
   );
 
+  const handleSelectGardenTheme = useCallback(
+    (nextTheme: GardenThemeId) => applyGardenPreset({ theme: nextTheme }),
+    [applyGardenPreset]
+  );
+
+  const handleSelectGardenSpecies = useCallback(
+    (nextSpecies: GardenSpeciesId) => applyGardenPreset({ species: nextSpecies }),
+    [applyGardenPreset]
+  );
+
+  const handlePlantNewGardenSeed = useCallback(
+    () => applyGardenPreset({ seed: Math.floor(100000 + Math.random() * 899999) }),
+    [applyGardenPreset]
+  );
+
+  const handleGardenWindGust = useCallback(() => {
+    setGardenGustTrigger((n) => n + 1);
+  }, []);
+
   const handleToggleGardenSound = useCallback(() => {
     const t = GARDEN_THEMES[gardenPreset.theme] ?? GARDEN_THEMES.sakura;
-    const enabled = gardenSoundRef.current?.toggle(t.scale, t.padRoot) ?? false;
-    setGardenSoundEnabled(enabled);
+    gardenSoundRef.current?.toggle(t.scale, t.padRoot);
   }, [gardenPreset.theme]);
 
   // 2. Listen to Firebase Auth state & sync Firestore study records
@@ -1019,7 +1046,7 @@ export default function App() {
             : 'bg-[#181319]/95 border-white/14'
         }`}
       >
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-3 sm:gap-8">
+        <div className="max-w-6xl mx-auto h-full px-3.5 sm:px-5 lg:px-6 flex items-center justify-between gap-2.5 sm:gap-4 lg:gap-8">
           {/* Zone 1: Brand logo + wordmark linked to home */}
           <a
             href={import.meta.env.BASE_URL}
@@ -1029,21 +1056,21 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             aria-label="KNOWMETRY Home"
-            className="group inline-flex items-center gap-2 sm:gap-3 shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#254D34]"
+            className="group inline-flex items-center gap-2 lg:gap-3 shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#254D34]"
           >
             <img
               src={`${import.meta.env.BASE_URL}logo.png`}
               alt="KNOWMETRY logo"
               width={39}
               height={40}
-              className={`h-8 md:h-10 w-auto object-contain transition-all duration-200 group-hover:scale-105 group-hover:opacity-90 ${
+              className={`h-8 lg:h-10 w-auto object-contain transition-all duration-200 group-hover:scale-105 group-hover:opacity-90 ${
                 gardenIsLight
                   ? 'mix-blend-multiply'
                   : 'bg-[#FAF9F6] p-1 rounded-lg'
               }`}
             />
             <span
-              className={`font-sans text-[28px] sm:text-[34px] font-extrabold tracking-wide leading-none ${
+              className={`font-sans text-[22px] sm:text-[24px] lg:text-[32px] font-extrabold tracking-wide leading-none ${
                 gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
               }`}
             >
@@ -1051,9 +1078,9 @@ export default function App() {
             </span>
           </a>
 
-          {/* Zone 2: 4 clean single-line text nav links (Desktop) */}
+          {/* Zone 2: 4 clean single-line text nav links (Tablet + Desktop) */}
           <nav
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-4 lg:gap-7 text-[13px] lg:text-sm font-medium min-w-0"
             aria-label="Primary navigation"
           >
             {navItems.map((item) => {
@@ -1064,7 +1091,8 @@ export default function App() {
                   type="button"
                   onClick={() => setActiveTab(item.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`py-1 whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+                  aria-label={item.label}
+                  className={`min-h-[38px] px-1 py-1.5 whitespace-nowrap shrink-0 cursor-pointer border-b-2 transition-colors ${
                     gardenIsLight
                       ? isActive
                         ? 'text-[#23211E] border-[#254D34]'
@@ -1074,7 +1102,8 @@ export default function App() {
                         : 'text-[#D6C9CD] border-transparent hover:text-[#FAF3F4]'
                   }`}
                 >
-                  {item.label}
+                  <span className="lg:hidden">{item.mobileLabel}</span>
+                  <span className="hidden lg:inline">{item.label}</span>
                 </button>
               );
             })}
@@ -1087,9 +1116,9 @@ export default function App() {
                 type="button"
                 onClick={handleSignOut}
                 title={`Signed in as ${user.email ?? user.displayName ?? 'Learner'}`}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+                className="min-h-[38px] px-3 lg:px-3.5 py-1.5 rounded-xl bg-white border border-[#E6E2DA] text-xs font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-1.5 lg:gap-2 cursor-pointer whitespace-nowrap shrink-0"
               >
-                <span className="max-w-[110px] truncate hidden sm:inline">
+                <span className="max-w-[110px] truncate hidden lg:inline">
                   {user.displayName?.split(' ')[0] || 'Account'}
                 </span>
                 <LogOut className="w-3.5 h-3.5 text-[#5E5952]" aria-hidden="true" />
@@ -1100,7 +1129,7 @@ export default function App() {
                 type="button"
                 onClick={handleSignIn}
                 disabled={authSigningIn}
-                className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-medium disabled:opacity-60 disabled:cursor-wait inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`min-h-[38px] px-3.5 lg:px-4 py-1.5 rounded-xl text-xs font-medium disabled:opacity-60 disabled:cursor-wait inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                   gardenIsLight
                     ? 'bg-[#23211E] text-white hover:bg-[#3A3732]'
                     : 'bg-[#FAF3F4] text-[#23211E] hover:bg-white'
@@ -1234,12 +1263,10 @@ export default function App() {
               theme={gardenPreset.theme}
               species={gardenPreset.species}
               soundEnabled={gardenSoundEnabled}
-              onSelectTheme={(nextTheme) => applyGardenPreset({ theme: nextTheme })}
-              onSelectSpecies={(nextSpecies) => applyGardenPreset({ species: nextSpecies })}
-              onPlantNewSeed={() =>
-                applyGardenPreset({ seed: Math.floor(100000 + Math.random() * 899999) })
-              }
-              onWindGust={() => setGardenGustTrigger((n) => n + 1)}
+              onSelectTheme={handleSelectGardenTheme}
+              onSelectSpecies={handleSelectGardenSpecies}
+              onPlantNewSeed={handlePlantNewGardenSeed}
+              onWindGust={handleGardenWindGust}
               onToggleSound={handleToggleGardenSound}
             />
           </div>
@@ -1247,19 +1274,12 @@ export default function App() {
 
         {/* CAPF Paper II Descriptive Studio (when CAPF + Paper II selected on Calendar or Practice) */}
         {(activeTab === 'calendar' || activeTab === 'practice') && isCapfPaperTwoActive ? (
-          <div
-            className={
-              gardenIsLight
-                ? ''
-                : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
-            }
-          >
-            <CapfPaperTwoView
-              key={`p2-${workspaceScopeKey}`}
-              ownerUid={user?.uid ?? 'guest'}
-              sessionScopeKey={workspaceScopeKey}
-            />
-          </div>
+          <CapfPaperTwoView
+            key={`p2-${workspaceScopeKey}`}
+            ownerUid={user?.uid ?? 'guest'}
+            sessionScopeKey={workspaceScopeKey}
+            gardenIsLight={gardenIsLight}
+          />
         ) : (
           <>
             {activeTab === 'calendar' && (
