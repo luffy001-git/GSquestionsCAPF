@@ -1197,20 +1197,20 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
       {/* Mobile Compact Bottom Quiz Bar (<= 58px height for 15% sticky budget) */}
       <div
-        className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] border-t px-3 flex items-center justify-between gap-2 ${
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] border-t px-3 flex items-center justify-between gap-2 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.12)] ${
           gardenIsLight
-            ? 'bg-[#FAF9F6]/88 border-[#E6E2DA]/85'
-            : 'bg-[#171219]/88 border-white/15'
+            ? 'bg-[#FAF9F6]/96 border-[#E6E2DA]'
+            : 'bg-[#171219]/96 border-white/18'
         }`}
       >
         <button
           type="button"
           onClick={() => handleNavigate(currentIndex - 1)}
           disabled={currentIndex === 0}
-          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer ${
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-medium disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer touch-manipulation ${
             gardenIsLight
-              ? 'border-[#E6E2DA] bg-white/80 text-[#23211E]'
-              : 'border-white/16 bg-white/10 text-[#FAF3F4]'
+              ? 'border-[#E6E2DA] bg-white text-[#23211E]'
+              : 'border-white/18 bg-white/12 text-[#FAF3F4]'
           }`}
         >
           <ChevronLeft className="w-4 h-4" aria-hidden="true" />
@@ -1220,10 +1220,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
         <button
           type="button"
           onClick={() => setShowPaletteDrawer(true)}
-          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-mono font-medium tabular-nums inline-flex items-center gap-1.5 cursor-pointer ${
+          className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-mono font-medium tabular-nums inline-flex items-center gap-1.5 cursor-pointer touch-manipulation ${
             gardenIsLight
-              ? 'border-[#E6E2DA] bg-white/85 text-[#23211E]'
-              : 'border-white/16 bg-white/10 text-[#FAF3F4]'
+              ? 'border-[#E6E2DA] bg-white text-[#23211E]'
+              : 'border-white/18 bg-white/12 text-[#FAF3F4]'
           }`}
         >
           <Grid
@@ -1239,7 +1239,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           <button
             type="button"
             onClick={() => handleNavigate(currentIndex + 1)}
-            className={`min-h-[44px] px-4 rounded-xl text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+            className={`min-h-[44px] px-4 rounded-xl text-xs font-medium inline-flex items-center gap-1 cursor-pointer touch-manipulation ${
               gardenIsLight ? 'bg-[#23211E] text-white' : 'bg-[#FAF3F4] text-[#171219]'
             }`}
           >
@@ -1250,7 +1250,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           <button
             type="button"
             onClick={() => setShowConfirmModal(true)}
-            className="min-h-[44px] px-4 rounded-xl bg-[#254D34] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+            className="min-h-[44px] px-4 rounded-xl bg-[#254D34] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer touch-manipulation"
           >
             <span>Submit</span>
           </button>

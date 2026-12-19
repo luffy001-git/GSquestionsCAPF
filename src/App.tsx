@@ -1175,14 +1175,14 @@ export default function App() {
         {/* Calm Editorial Exam & Paper Workspace Switcher (outside header; hidden during active quizzes) */}
         {showWorkspaceSwitcher && (
           <div
-            className={`mb-4 sm:mb-5 flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b ${
+            className={`mb-4 sm:mb-5 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 pb-3 sm:pb-3.5 border-b ${
               gardenIsLight ? 'border-[#E6E2DA]' : 'border-white/15'
             }`}
           >
-            {/* Primary Exam Selector: CAPF (AC) vs CDS · English */}
-            <div className="flex flex-wrap items-center gap-2.5">
+            {/* Primary Exam Selector + Mobile Garden Controls on Row 1; Paper Switcher cleanly adjacent on sm+ */}
+            <div className="flex flex-wrap items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
               <div
-                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC]/95 border border-[#E6E2DA]"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC]/95 border border-[#E6E2DA] shrink-0"
                 role="tablist"
                 aria-label="Select UPSC Exam"
               >
@@ -1191,7 +1191,7 @@ export default function App() {
                   role="tab"
                   aria-selected={activeExam === 'capf'}
                   onClick={() => handleSelectExam('capf')}
-                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors touch-manipulation ${
                     activeExam === 'capf'
                       ? 'bg-[#23211E] text-white shadow-xs'
                       : 'text-[#5E5952] hover:text-[#23211E]'
@@ -1204,7 +1204,7 @@ export default function App() {
                   role="tab"
                   aria-selected={activeExam === 'cds'}
                   onClick={() => handleSelectExam('cds')}
-                  className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`min-h-[36px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer transition-colors touch-manipulation ${
                     activeExam === 'cds'
                       ? 'bg-[#264962] text-white shadow-xs'
                       : 'text-[#5E5952] hover:text-[#23211E]'
@@ -1214,10 +1214,23 @@ export default function App() {
                 </button>
               </div>
 
+              <div className="sm:hidden shrink-0">
+                <GardenAmbianceControl
+                  theme={gardenPreset.theme}
+                  species={gardenPreset.species}
+                  soundEnabled={gardenSoundEnabled}
+                  onSelectTheme={handleSelectGardenTheme}
+                  onSelectSpecies={handleSelectGardenSpecies}
+                  onPlantNewSeed={handlePlantNewGardenSeed}
+                  onWindGust={handleGardenWindGust}
+                  onToggleSound={handleToggleGardenSound}
+                />
+              </div>
+
               {/* Secondary CAPF Paper Switcher (Paper I Objective vs Paper II Descriptive) */}
               {activeExam === 'capf' && (activeTab === 'calendar' || activeTab === 'practice') ? (
                 <div
-                  className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/95 border border-[#E6E2DA]"
+                  className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/95 border border-[#E6E2DA] shrink-0"
                   role="tablist"
                   aria-label="Select CAPF Paper"
                 >
@@ -1226,7 +1239,7 @@ export default function App() {
                     role="tab"
                     aria-selected={activeCapfPaper === 'paper-1'}
                     onClick={() => handleSelectCapfPaper('paper-1')}
-                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    className={`min-h-[34px] px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors touch-manipulation ${
                       activeCapfPaper === 'paper-1'
                         ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
                         : 'text-[#5E5952] hover:text-[#23211E]'
@@ -1239,7 +1252,7 @@ export default function App() {
                     role="tab"
                     aria-selected={activeCapfPaper === 'paper-2'}
                     onClick={() => handleSelectCapfPaper('paper-2')}
-                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    className={`min-h-[34px] px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer transition-colors touch-manipulation ${
                       activeCapfPaper === 'paper-2'
                         ? 'bg-[#EBF2EC] text-[#254D34] font-semibold'
                         : 'text-[#5E5952] hover:text-[#23211E]'
@@ -1259,16 +1272,18 @@ export default function App() {
               ) : null}
             </div>
 
-            <GardenAmbianceControl
-              theme={gardenPreset.theme}
-              species={gardenPreset.species}
-              soundEnabled={gardenSoundEnabled}
-              onSelectTheme={handleSelectGardenTheme}
-              onSelectSpecies={handleSelectGardenSpecies}
-              onPlantNewSeed={handlePlantNewGardenSeed}
-              onWindGust={handleGardenWindGust}
-              onToggleSound={handleToggleGardenSound}
-            />
+            <div className="hidden sm:block shrink-0">
+              <GardenAmbianceControl
+                theme={gardenPreset.theme}
+                species={gardenPreset.species}
+                soundEnabled={gardenSoundEnabled}
+                onSelectTheme={handleSelectGardenTheme}
+                onSelectSpecies={handleSelectGardenSpecies}
+                onPlantNewSeed={handlePlantNewGardenSeed}
+                onWindGust={handleGardenWindGust}
+                onToggleSound={handleToggleGardenSound}
+              />
+            </div>
           </div>
         )}
 
@@ -1301,7 +1316,7 @@ export default function App() {
                 className={
                   gardenIsLight || activeTab === 'practice'
                     ? ''
-                    : 'rounded-2xl bg-[#FAF9F6]/94 border border-white/20 shadow-lg p-4 sm:p-6'
+                    : 'rounded-2xl bg-[#FAF9F6] border border-[#E6E2DA] shadow-lg p-4 sm:p-6'
                 }
               >
                 {activeTab === 'practice' && (
@@ -1418,12 +1433,14 @@ export default function App() {
             />
             <p>
               <span
+                aria-hidden="true"
                 className={`font-bold mr-1.5 ${
                   gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
                 }`}
               >
                 ӄռօաʍɛȶʀʏ
               </span>
+              <span className="sr-only">KNOWMETRY </span>
               © {new Date().getFullYear()} ·{' '}
               {activeExam === 'cds'
                 ? 'UPSC CDS (English) — Fifty-Day PYQ Challenge'

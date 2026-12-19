@@ -112,7 +112,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
 
   if (progress.totalAttempts === 0) {
     return (
-      <div className="max-w-2xl mx-auto my-8 sm:my-14 rounded-2xl bg-white border border-[#E6E2DA] p-8 sm:p-10 text-center space-y-5">
+      <div className="max-w-2xl mx-auto my-2 sm:my-10 rounded-2xl bg-white border border-[#E6E2DA] p-6 sm:p-10 text-center space-y-5">
         <div className="w-12 h-12 rounded-2xl bg-[#EBF2EC] text-[#254D34] mx-auto flex items-center justify-center">
           <BookOpen className="w-6 h-6" aria-hidden="true" />
         </div>
@@ -129,10 +129,10 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
         <button
           type="button"
           onClick={() => onOpenDay(effectiveStartSubject, 1)}
-          className="min-h-[46px] px-6 py-2.5 rounded-xl bg-[#254D34] text-white text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer"
+          className="min-h-[46px] px-5 sm:px-6 py-2.5 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap touch-manipulation"
         >
           <span>Start {getSubjectMeta(effectiveStartSubject).shortName} · Day 01</span>
-          <ArrowRight className="w-4 h-4" aria-hidden="true" />
+          <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
         </button>
       </div>
     );

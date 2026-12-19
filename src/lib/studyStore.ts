@@ -23,6 +23,7 @@ import type {
 } from '../types/quiz';
 
 const LOCAL_STORAGE_KEY = 'capf_gs50_study_state_v1';
+const knownDraftPaths = new Set<string>();
 
 export interface LocalStudyPayload {
   drafts: Record<string, DailySessionDraft>;
@@ -251,8 +252,24 @@ export async function persistSessionDraftToFirestore(
   const boundedIndex = Math.max(0, Math.min(19, Math.trunc(draft.currentIndex)));
 
   try {
+    if (knownDraftPaths.has(path)) {
+      try {
+        await updateDoc(ref, {
+          answers: cleanAnswers,
+          currentIndex: boundedIndex,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code !== 'not-found') throw err;
+        knownDraftPaths.delete(path);
+      }
+    }
+
     const snap = await getDoc(ref);
     if (snap.exists()) {
+      knownDraftPaths.add(path);
       await updateDoc(ref, {
         answers: cleanAnswers,
         currentIndex: boundedIndex,
@@ -267,6 +284,7 @@ export async function persistSessionDraftToFirestore(
         startedAt: draft.startedAt.slice(0, 40),
         updatedAt: serverTimestamp(),
       });
+      knownDraftPaths.add(path);
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -283,6 +301,7 @@ export async function deleteSessionDraftFromFirestore(
   const ref = doc(db, 'users', uid, 'sessionDrafts', dayId);
   try {
     await deleteDoc(ref);
+    knownDraftPaths.delete(path);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -390,9 +409,14 @@ export function subscribeUserFirestoreData(
     draftsQuery,
     (snapshot) => {
       const nextDrafts: Record<string, DailySessionDraft> = {};
+      const prefix = `${draftsPath}/`;
+      for (const existingPath of Array.from(knownDraftPaths)) {
+        if (existingPath.startsWith(prefix)) knownDraftPaths.delete(existingPath);
+      }
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
         if (typeof d.day === 'number') {
+          knownDraftPaths.add(`${draftsPath}/${docSnap.id}`);
           const subject = extractSubjectFromDocId(docSnap.id);
           const sessionKey = makeSessionKey(subject, d.day);
           nextDrafts[sessionKey] = {
@@ -472,6 +496,10 @@ export function subscribeUserFirestoreData(
   );
 
   return () => {
+    const prefix = `${draftsPath}/`;
+    for (const existingPath of Array.from(knownDraftPaths)) {
+      if (existingPath.startsWith(prefix)) knownDraftPaths.delete(existingPath);
+    }
     unsubDrafts();
     unsubAttempts();
   };

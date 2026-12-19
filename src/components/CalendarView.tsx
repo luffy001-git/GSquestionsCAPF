@@ -156,8 +156,8 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
       <section
         className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 transition-colors duration-500 ${
           gardenIsLight
-            ? 'bg-[#FAF9F6]/72 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
-            : 'bg-[#171219]/82 sm:bg-[#171219]/64 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+            ? 'bg-[#FAF9F6]/76 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+            : 'bg-[#171219]/84 sm:bg-[#171219]/76 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
         }`}
       >
         <div
@@ -527,8 +527,8 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
           <div
             className={`rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 transition-colors duration-500 ${
               gardenIsLight
-                ? 'bg-[#FAF9F6]/68 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
-                : 'bg-[#171219]/76 sm:bg-[#171219]/66 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+                ? 'bg-[#FAF9F6]/74 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
+                : 'bg-[#171219]/80 sm:bg-[#171219]/76 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
             }`}
           >
             <div className="min-w-0 space-y-0.5">

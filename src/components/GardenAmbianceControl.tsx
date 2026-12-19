@@ -127,7 +127,7 @@ const GardenAmbianceControlImpl: React.FC<GardenAmbianceControlProps> = ({
           style={{ backgroundColor: activeTheme.dot }}
           aria-hidden="true"
         />
-        <span>{activeTheme.short}</span>
+        <span className="hidden min-[400px]:inline">{activeTheme.short}</span>
       </button>
 
       <button
@@ -165,13 +165,13 @@ const GardenAmbianceControlImpl: React.FC<GardenAmbianceControlProps> = ({
           role="dialog"
           aria-label="Garden ambiance settings"
           style={{ top: `${popoverPos.top}px`, left: `${popoverPos.left}px` }}
-          className="fixed z-50 w-[214px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl bg-[#FAF9F6]/97 border border-[#E6E2DA] shadow-lg p-2 space-y-2"
+          className="fixed z-50 w-[228px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-y-auto rounded-xl bg-[#FAF9F6]/97 backdrop-blur-sm border border-[#E6E2DA] shadow-lg p-2.5 space-y-2.5"
         >
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5E5952] mb-1 px-0.5 leading-none">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5E5952] mb-1.5 px-0.5 leading-none">
               Ambiance
             </p>
-            <div className="grid grid-cols-2 gap-1">
+            <div className="grid grid-cols-2 gap-1.5">
               {GARDEN_THEME_ORDER.map((id, idx) => {
                 const t = GARDEN_THEMES[id];
                 const active = id === theme;
@@ -181,13 +181,14 @@ const GardenAmbianceControlImpl: React.FC<GardenAmbianceControlProps> = ({
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onSelectTheme(id)}
-                    className={`min-h-[28px] px-2 py-0.5 rounded-lg text-[11px] leading-none text-left inline-flex items-center gap-1.5 cursor-pointer border whitespace-nowrap touch-manipulation ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] leading-none text-left inline-flex items-center gap-1.5 cursor-pointer border whitespace-nowrap touch-manipulation ${
                       isLastOdd ? 'col-span-2' : ''
                     } ${
                       active
                         ? 'bg-[#23211E] text-white border-[#23211E] font-medium'
-                        : 'bg-white/85 text-[#23211E] border-[#E6E2DA] hover:bg-[#F3F1EC]'
+                        : 'bg-white/90 text-[#23211E] border-[#E6E2DA] hover:bg-[#F3F1EC]'
                     }`}
                   >
                     <span
@@ -202,11 +203,11 @@ const GardenAmbianceControlImpl: React.FC<GardenAmbianceControlProps> = ({
             </div>
           </div>
 
-          <div className="pt-1.5 border-t border-[#E6E2DA]">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5E5952] mb-1 px-0.5 leading-none">
+          <div className="pt-2 border-t border-[#E6E2DA]">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-[#5E5952] mb-1.5 px-0.5 leading-none">
               Tree
             </p>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-3 gap-1.5">
               {GARDEN_SPECIES_ORDER.map((id) => {
                 const s = GARDEN_SPECIES[id];
                 const active = id === species;
@@ -214,11 +215,12 @@ const GardenAmbianceControlImpl: React.FC<GardenAmbianceControlProps> = ({
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onSelectSpecies(id)}
-                    className={`min-h-[26px] px-1 py-0.5 rounded-lg text-[10px] leading-none font-medium cursor-pointer border whitespace-nowrap touch-manipulation ${
+                    className={`min-h-[34px] px-1.5 py-1 rounded-lg text-[11px] leading-none font-medium cursor-pointer border whitespace-nowrap touch-manipulation ${
                       active
                         ? 'bg-[#254D34] text-white border-[#254D34]'
-                        : 'bg-white/85 text-[#23211E] border-[#E6E2DA] hover:bg-[#F3F1EC]'
+                        : 'bg-white/90 text-[#23211E] border-[#E6E2DA] hover:bg-[#F3F1EC]'
                     }`}
                   >
                     {s.short}
@@ -228,13 +230,13 @@ const GardenAmbianceControlImpl: React.FC<GardenAmbianceControlProps> = ({
             </div>
           </div>
 
-          <div className="pt-1.5 border-t border-[#E6E2DA]">
+          <div className="pt-2 border-t border-[#E6E2DA]">
             <button
               type="button"
               onClick={onPlantNewSeed}
-              className="w-full min-h-[28px] px-2 py-0.5 rounded-lg bg-white border border-[#E6E2DA] text-[11px] leading-none font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
+              className="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-white border border-[#E6E2DA] text-[11px] leading-none font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center justify-center gap-1.5 cursor-pointer touch-manipulation"
             >
-              <RefreshCw className="w-3 h-3" aria-hidden="true" />
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               <span>New tree</span>
             </button>
           </div>
