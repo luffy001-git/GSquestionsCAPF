@@ -971,11 +971,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                     : 'border-white/12 text-[#D6C9CD]'
                 }`}
               >
-                <span>
-                  {isCdsEnglish
-                    ? 'Solutions unlock after final submission (+0.833 correct / −0.277 incorrect / 0 unattempted).'
-                    : 'Answers and explanations unlock after final submission (+2.00 / −0.67 / 0).'}
-                </span>
+                <span>Solutions unlock after final submission.</span>
                 {answers[currentQuestion.id] && (
                   <button
                     type="button"
@@ -1388,42 +1384,27 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               </div>
             </div>
 
-            <div
-              className={`pt-3 border-t text-xs space-y-1 ${
-                gardenIsLight
-                  ? 'border-[#E6E2DA]/70 text-[#5E5952]'
-                  : 'border-white/12 text-[#D6C9CD]'
-              }`}
-            >
-              {isCdsEnglish ? (
-                <>
-                  <p
-                    className={`font-medium ${
-                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
-                    }`}
-                  >
-                    Official CDS English Scoring
-                  </p>
-                  <p className="font-mono text-[11px] tabular-nums">
-                    +0.833 correct · −0.277 wrong · 0 skipped
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p
-                    className={`font-medium ${
-                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
-                    }`}
-                  >
-                    Daily Difficulty Progression
-                  </p>
-                  <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
-                  <p className="font-mono text-[11px] tabular-nums">
-                    Q13–17 Advanced · Q18–20 Challenging
-                  </p>
-                </>
-              )}
-            </div>
+            {!isCdsEnglish && (
+              <div
+                className={`pt-3 border-t text-xs space-y-1 ${
+                  gardenIsLight
+                    ? 'border-[#E6E2DA]/70 text-[#5E5952]'
+                    : 'border-white/12 text-[#D6C9CD]'
+                }`}
+              >
+                <p
+                  className={`font-medium ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  Daily Difficulty Progression
+                </p>
+                <p className="font-mono text-[11px] tabular-nums">Q1–5 Basic · Q6–12 Standard</p>
+                <p className="font-mono text-[11px] tabular-nums">
+                  Q13–17 Advanced · Q18–20 Challenging
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1452,11 +1433,6 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
               >
                 Submit {subjectMeta.shortName} · Day {String(day).padStart(2, '0')} Test?
               </h2>
-              <p className={`text-sm ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}>
-                {isCdsEnglish
-                  ? 'Your responses will be server-scored using the official UPSC CDS English marking rule and projected to the 100-mark paper scale.'
-                  : 'Your responses will be graded on the server using the official UPSC CAPF Paper-I marking scheme.'}
-              </p>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-center">

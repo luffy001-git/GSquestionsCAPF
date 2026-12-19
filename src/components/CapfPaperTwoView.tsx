@@ -108,21 +108,6 @@ function getSuggestedTime(component: PaperTwoPrompt['component']): string {
   }
 }
 
-function getPaperSheetGuidance(prompt: PaperTwoPrompt): string {
-  switch (prompt.component) {
-    case 'essay':
-      return 'Take a plain A4 sheet and write your complete essay by hand in structured paragraphs (Introduction, Core Analysis, Institutional/Way Forward, Conclusion).';
-    case 'arguments':
-      return 'Write on plain paper with clear "Arguments FOR" and "Arguments AGAINST" sub-headings, giving equal weight and concrete examples to both sides before a concise conclusion.';
-    case 'report':
-      return 'Write on plain paper in third-person official dispatch / newspaper format with a sharp headline, placeholder byline & dateline, and factual paragraphs.';
-    case 'precis':
-      return 'Draft your précis by hand on plain paper (or a 5-column précis grid) in a single paragraph strictly within one-third of the passage length, using your own words.';
-    case 'comprehension':
-      return 'Write concise, numbered answers (1 to 5) on plain paper in your own words without lifting verbatim sentences from the passage.';
-  }
-}
-
 export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
   ownerUid,
   sessionScopeKey = 'guest:e0',
@@ -224,11 +209,6 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
           >
             General Studies, Essay &amp; Comprehension Studio
           </h1>
-          <p className={`text-xs sm:text-base leading-relaxed max-w-2xl ${bodyText}`}>
-            Official UPSC Paper-II prompts across all six sections. Write every response by hand on
-            plain paper under exam word limits, then compare against model frameworks and audit your
-            sheet using the rubric.
-          </p>
         </div>
 
         {/* Quiet 3-Column Progress Strip (matches Paper I) */}
@@ -238,9 +218,6 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
             <p className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${sageText}`}>
               200
               <span className={`text-xs sm:text-sm font-normal ${subtleText}`}> marks</span>
-            </p>
-            <p className={`mt-0.5 text-xs hidden sm:block ${subtleText}`}>
-              6 descriptive sections
             </p>
           </div>
 
@@ -252,9 +229,6 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                 {' '}
                 / {PAPER_TWO_PROMPTS.length}
               </span>
-            </p>
-            <p className={`mt-0.5 text-xs hidden sm:block ${subtleText}`}>
-              Marked written on paper
             </p>
           </div>
 
@@ -270,9 +244,6 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                 {' '}
                 / {PAPER_TWO_GRAMMAR_ITEMS.length}
               </span>
-            </p>
-            <p className={`mt-0.5 text-xs hidden sm:block ${subtleText}`}>
-              Transformations practiced
             </p>
           </div>
         </div>
@@ -642,37 +613,14 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                 </div>
               )}
 
-              {/* Pen & Paper Practice Guidance Strip */}
-              <div className={`rounded-xl border p-4 sm:p-5 space-y-3 ${glassInset}`}>
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${
-                        gardenIsLight
-                          ? 'bg-white border-[#E6E2DA]'
-                          : 'bg-[#231B26]/80 border-white/15'
-                      }`}
-                    >
-                      <PenLine className={`w-4 h-4 ${accentText}`} aria-hidden="true" />
-                    </div>
-                    <div className="space-y-1">
-                      <p className={`text-[14px] font-semibold ${headingText}`}>
-                        Write this answer on plain paper
-                      </p>
-                      <p className={`text-[13.5px] leading-relaxed ${bodyText}`}>
-                        {getPaperSheetGuidance(activePrompt)}
-                      </p>
-                    </div>
-                  </div>
+              {/* Compact Action Bar */}
+              <div className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 ${glassInset}`}>
+                <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11.5px] tabular-nums ${subtleText}`}>
+                  <span>
+                    Target: {activePrompt.targetWordsMin}–{activePrompt.targetWordsMax} words
+                  </span>
+                  <span>Time: {getSuggestedTime(activePrompt.component)}</span>
                 </div>
-
-                <div className={`pt-2.5 border-t flex flex-wrap items-center justify-between gap-3 ${dividerClass}`}>
-                  <div className={`flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11.5px] tabular-nums ${subtleText}`}>
-                    <span>
-                      Target: {activePrompt.targetWordsMin}–{activePrompt.targetWordsMax} words
-                    </span>
-                    <span>Suggested time: {getSuggestedTime(activePrompt.component)}</span>
-                  </div>
 
                   <button
                     type="button"
@@ -697,7 +645,6 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                     <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
                     {isPromptCompleted ? 'Written on paper' : 'Mark as written on paper'}
                   </button>
-                </div>
               </div>
             </article>
 
@@ -718,9 +665,6 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                     {activePrompt.component === 'precis'
                       ? 'Model Précis & Essential Ideas'
                       : 'Model Outline & Structural Framework'}
-                  </p>
-                  <p className={`text-[12.5px] ${subtleText}`}>
-                    Reveal after finishing on paper to compare structure and key arguments
                   </p>
                 </div>
                 {showOutline ? (
@@ -758,7 +702,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
             >
               <div className="flex items-baseline justify-between gap-2">
                 <h3 className={`text-[14.5px] font-medium ${headingText}`}>
-                  Self-Evaluation Rubric (Audit Your Written Sheet)
+                  Self-Evaluation Rubric
                 </h3>
                 <span className={`font-mono text-[12px] tabular-nums shrink-0 ${subtleText}`}>
                   {checkedRubricCount} / {activePrompt.rubric.length} met

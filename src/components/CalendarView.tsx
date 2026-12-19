@@ -188,15 +188,6 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
             >
               {isCds ? 'Fifty-Day CDS English Challenge' : 'Fifty-Day PYQ Challenge'}
             </h1>
-            <p
-              className={`text-xs sm:text-base leading-relaxed max-w-2xl ${
-                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
-              }`}
-            >
-              {isCds
-                ? 'All thirteen official UPSC CDS English formats across 1,000 non-repeating questions — grammar, contextual vocabulary, PQRS & S1–S6 ordering, Cloze, and Reading Comprehension. Server-scored using the official CDS English rule (+0.833 correct, −0.277 incorrect, 0 unattempted).'
-                : 'All five Paper-I subjects, twenty difficulty-graded questions every day, audited against official UPSC CAPF papers and NCERT textbooks. Server-scored using the official Paper-I marking rule (+2.00 correct, −0.67 incorrect, 0 unattempted).'}
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0">
@@ -242,17 +233,15 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                 / 50
               </span>
             </p>
-            <p
-              className={`mt-0.5 text-xs hidden sm:block ${
-                gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
-              }`}
-            >
-              {subjectInProgressCount > 0
-                ? `${subjectInProgressCount} in progress`
-                : isCds
-                  ? '1,000-question syllabus plan'
-                  : '50-day syllabus track'}
-            </p>
+            {subjectInProgressCount > 0 && (
+              <p
+                className={`mt-0.5 text-xs hidden sm:block ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+                }`}
+              >
+                {subjectInProgressCount} in progress
+              </p>
+            )}
           </div>
 
           {isCds ? (
@@ -281,15 +270,15 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                   </span>
                 )}
               </p>
-              <p
-                className={`mt-0.5 text-xs hidden sm:block ${
-                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
-                }`}
-              >
-                {progress.totalAttempts > 0
-                  ? `Avg 20-Q: ${progress.averageScore.toFixed(2)} / 16.67`
-                  : '120-Q CDS paper projection'}
-              </p>
+              {progress.totalAttempts > 0 && (
+                <p
+                  className={`mt-0.5 text-xs hidden sm:block ${
+                    gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+                  }`}
+                >
+                  Avg 20-Q: {progress.averageScore.toFixed(2)} / 16.67
+                </p>
+              )}
             </div>
           ) : (
             <div>
@@ -341,15 +330,15 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
             >
               {progress.totalQuestionsAttempted > 0 ? `${progress.overallAccuracyPct}%` : '—'}
             </p>
-            <p
-              className={`mt-0.5 text-xs hidden sm:block ${
-                gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
-              }`}
-            >
-              {progress.totalQuestionsAttempted > 0
-                ? `${progress.totalCorrect} correct of ${progress.totalQuestionsAttempted} attempted`
-                : 'Complete a session to track'}
-            </p>
+            {progress.totalQuestionsAttempted > 0 && (
+              <p
+                className={`mt-0.5 text-xs hidden sm:block ${
+                  gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+                }`}
+              >
+                {progress.totalCorrect} / {progress.totalQuestionsAttempted} correct
+              </p>
+            )}
           </div>
 
           <div>
@@ -450,7 +439,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                     gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
                   }`}
                 >
-                  120 Qs / 100 Marks · +0.833 correct · −0.277 incorrect · 20 Qs/Day
+                  120 Qs · 100 Marks
                 </span>
               </div>
               <p
@@ -547,7 +536,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                     gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
                   }`}
                 >
-                  50 Days × 20 Qs · Days 1–40 Topic-Wise · Days 41–50 Full Revision
+                  Days 1–40 Topic-Wise · Days 41–50 Revision
                 </span>
               </div>
               <p
@@ -587,16 +576,8 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
             >
               {isCds
                 ? `CDS English · ${activeCdsBlockMeta.label}`
-                : `${activeSubjectMeta.shortName} · 50-Day Study Plan`}
+                : `${activeSubjectMeta.shortName} · 50-Day Plan`}
             </h2>
-            <p
-              className={`text-xs sm:text-sm mt-0.5 hidden sm:block ${
-                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
-              }`}
-            >
-              Select any day from Day 01 to Day 50 to practice, resume a saved draft, review
-              explanations, or retake for a higher score.
-            </p>
           </div>
 
           {/* Clean Status Filter Tabs */}

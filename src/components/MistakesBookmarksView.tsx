@@ -965,11 +965,6 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#23211E] tracking-tight">
             {isCds ? 'CDS English Mistakes & Bookmarks' : 'Mistakes & Bookmarks'}
           </h1>
-          <p className="text-sm text-[#5E5952] leading-relaxed">
-            Every incorrect answer from your completed {isCds ? 'CDS English' : 'CAPF Paper-I'}{' '}
-            sessions and every question you bookmark gathers here. Re-attempt mistakes in a focused
-            drill to clear them into Mastered while keeping solutions accessible for revision.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
@@ -1014,9 +1009,6 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-[#864427] tabular-nums">
             {activeMistakes.length}
           </p>
-          <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
-            Queued for focused re-attempt
-          </p>
         </div>
 
         <div>
@@ -1024,18 +1016,12 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-[#4A3966] tabular-nums">
             {bookmarkedItems.length}
           </p>
-          <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
-            Saved from practice &amp; review
-          </p>
         </div>
 
         <div>
           <p className="text-xs text-[#5E5952]">Mastered</p>
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-[#254D34] tabular-nums">
             {masteredItems.length}
-          </p>
-          <p className="mt-0.5 text-xs text-[#5E5952] hidden sm:block">
-            Cleared in re-attempt drills
           </p>
         </div>
       </section>

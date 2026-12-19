@@ -359,11 +359,6 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
             <h2 className="font-display text-lg font-semibold text-[#23211E]">
               {isCds ? 'CDS English Topic Accuracy (%)' : 'Subject-Wise Accuracy (%)'}
             </h2>
-            <p className="text-xs text-[#5E5952] mt-0.5">
-              {isCds
-                ? 'Accuracy across your attempted CDS English grammar, vocabulary, ordering, and passage topics.'
-                : 'Accuracy across all five official UPSC CAPF (AC) Paper-I subjects from your attempts.'}
-            </p>
           </div>
 
           <div className="h-[260px] w-full">
@@ -462,12 +457,8 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-4 border-b border-[#F3F1EC]">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#23211E]">
-                All 5 Paper-I Subjects — Accuracy &amp; Score Breakdown
+                Subject-Wise Breakdown
               </h2>
-              <p className="text-xs text-[#5E5952] mt-0.5">
-                Cumulative accuracy and net Paper-I score (+2.00 correct, −0.67 incorrect) per
-                syllabus subject.
-              </p>
             </div>
             <span className="font-mono text-xs text-[#5E5952] tabular-nums">
               {progress.subjectStats.filter((s) => s.attempted > 0).length} / 5 subjects attempted

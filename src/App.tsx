@@ -1261,14 +1261,6 @@ export default function App() {
                     Paper II · Descriptive
                   </button>
                 </div>
-              ) : activeExam === 'cds' ? (
-                <p
-                  className={`text-xs font-mono tabular-nums hidden sm:block ${
-                    gardenIsLight ? 'text-[#5E5952]' : 'text-[#E3D7DA]'
-                  }`}
-                >
-                  CDS English · 50 Days × 20 Qs · +0.833 / −0.277
-                </p>
               ) : null}
             </div>
 
@@ -1443,19 +1435,19 @@ export default function App() {
               <span className="sr-only">KNOWMETRY </span>
               © {new Date().getFullYear()} ·{' '}
               {activeExam === 'cds'
-                ? 'UPSC CDS (English) — Fifty-Day PYQ Challenge'
+                ? 'UPSC CDS (English)'
                 : isCapfPaperTwoActive
-                  ? 'UPSC CAPF (AC) Paper II — Descriptive Practice Studio'
-                  : 'UPSC CAPF (AC) Paper I — Fifty-Day PYQ Challenge'}
+                  ? 'UPSC CAPF (AC) Paper II'
+                  : 'UPSC CAPF (AC) Paper I'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <span className="font-mono tabular-nums">
               {activeExam === 'cds'
-                ? 'CDS English Marking: +0.833 correct · −0.277 incorrect · 0 unattempted'
+                ? '+0.833 correct · −0.277 incorrect · 0 unattempted'
                 : isCapfPaperTwoActive
-                  ? 'CAPF Paper-II: 200 Marks · 3 Hours · Essay, Arguments, Report, Precis, Comprehension & Grammar'
-                  : 'CAPF Paper-I Marking: +2.00 correct · −0.67 incorrect · 0 unattempted'}
+                  ? '200 Marks · 3 Hours'
+                  : '+2.00 correct · −0.67 incorrect · 0 unattempted'}
             </span>
           </div>
         </div>
