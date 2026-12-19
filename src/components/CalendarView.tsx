@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { ArrowRight, CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import { CDS_ENGLISH_DAY_PLANS } from '../data/cds/cdsEnglishCurricula';
 import { PAPER_ONE_SUBJECTS, getSubjectMeta } from '../data/subjects';
 import { computeRowStaggerDelay } from '../lib/scrollPhysics';
 import {
+  AnimatedCounter,
   DayMilestoneRail,
   HeroParallaxFrame,
   ScrollCardStaggerItem,
+  VelocitySkewGrid,
   type DayMilestoneItem,
 } from './ScrollMotionPrimitives';
 import type {
@@ -253,7 +256,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                 gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]'
               }`}
             >
-              {subjectCompletedCount}
+              <AnimatedCounter value={subjectCompletedCount} />
               <span
                 className={`text-xs sm:text-sm font-normal ${
                   gardenIsLight ? 'text-[#5F5A54]' : 'text-[#D6C9CD]'
@@ -324,7 +327,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                   gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
                 }`}
               >
-                {totalCompletedAcrossSubjects}
+                <AnimatedCounter value={totalCompletedAcrossSubjects} />
                 <span
                   className={`text-xs sm:text-sm font-normal ${
                     gardenIsLight ? 'text-[#5F5A54]' : 'text-[#D6C9CD]'
@@ -384,7 +387,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                 gardenIsLight ? 'text-[#4A3966]' : 'text-[#E3C8F2]'
               }`}
             >
-              {progress.currentStreakDays}
+              <AnimatedCounter value={progress.currentStreakDays} />
               <span
                 className={`text-xs sm:text-sm font-normal ${
                   gardenIsLight ? 'text-[#5F5A54]' : 'text-[#D6C9CD]'
@@ -628,26 +631,41 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                 { id: 'in_progress', label: `In progress (${statusCounts.inProgress})` },
                 { id: 'completed', label: `Completed (${statusCounts.completed})` },
               ] as Array<{ id: DayFilter; label: string }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={filter === tab.id}
-                onClick={() => setFilter(tab.id)}
-                className={`min-h-[34px] sm:min-h-[36px] px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  filter === tab.id
-                    ? gardenIsLight
-                      ? 'bg-white text-[#23211E] shadow-xs'
-                      : 'bg-white/16 text-[#FAF3F4] border border-white/18'
-                    : gardenIsLight
-                      ? 'text-[#5E5952] hover:text-[#23211E]'
-                      : 'text-[#D8CCD0] hover:text-[#FAF3F4]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            ).map((tab) => {
+              const isActive = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setFilter(tab.id)}
+                  className={`relative min-h-[34px] sm:min-h-[36px] px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium rounded-lg whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    isActive
+                      ? gardenIsLight
+                        ? 'text-[#23211E]'
+                        : 'text-[#FAF3F4]'
+                      : gardenIsLight
+                        ? 'text-[#5E5952] hover:text-[#23211E]'
+                        : 'text-[#D8CCD0] hover:text-[#FAF3F4]'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="calendar-status-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      aria-hidden="true"
+                      className={`absolute inset-0 rounded-lg ${
+                        gardenIsLight
+                          ? 'bg-white shadow-xs'
+                          : 'bg-white/16 border border-white/18'
+                      }`}
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -711,7 +729,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+          <VelocitySkewGrid className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
             {filteredBlueprints.map((bp, idx) => {
               const summary = subjectDaySummaries[bp.day];
               const status = summary?.status ?? 'Not started';
@@ -867,7 +885,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                 </ScrollCardStaggerItem>
               );
             })}
-          </div>
+          </VelocitySkewGrid>
         )}
       </section>
 

@@ -16,7 +16,11 @@ import {
   type PaperTwoComponentId,
   type PaperTwoPrompt,
 } from '../data/capfPaper2/paper2Data';
-import { HeroParallaxFrame, ScrollReveal } from './ScrollMotionPrimitives';
+import {
+  AnimatedCounter,
+  HeroParallaxFrame,
+  ScrollReveal,
+} from './ScrollMotionPrimitives';
 
 interface CapfPaperTwoViewProps {
   ownerUid: string;
@@ -218,7 +222,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
           <div>
             <p className={`text-[11px] sm:text-xs truncate ${bodyText}`}>Paper II Weight</p>
             <p className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${sageText}`}>
-              200
+              <AnimatedCounter value={200} />
               <span className={`text-xs sm:text-sm font-normal ${subtleText}`}> marks</span>
             </p>
           </div>
@@ -226,7 +230,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
           <div>
             <p className={`text-[11px] sm:text-xs truncate ${bodyText}`}>Prompts Written</p>
             <p className={`mt-0.5 sm:mt-1 font-mono text-lg sm:text-2xl font-semibold tabular-nums ${headingText}`}>
-              {completedPromptsTotal}
+              <AnimatedCounter value={completedPromptsTotal} />
               <span className={`text-xs sm:text-sm font-normal ${subtleText}`}>
                 {' '}
                 / {PAPER_TWO_PROMPTS.length}
@@ -241,7 +245,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                 gardenIsLight ? 'text-[#264962]' : 'text-[#B5D6EF]'
               }`}
             >
-              {grammarCompletedCount}
+              <AnimatedCounter value={grammarCompletedCount} />
               <span className={`text-xs sm:text-sm font-normal ${subtleText}`}>
                 {' '}
                 / {PAPER_TWO_GRAMMAR_ITEMS.length}
@@ -458,8 +462,8 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
       ) : activePrompt ? (
         /* COMPONENTS 1–5: PEN & PAPER PROMPT + MODEL FRAMEWORK + RUBRIC */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
-          {/* Prompt Picker Sidebar */}
-          <aside className="lg:col-span-4 space-y-2.5">
+          {/* Prompt Picker Sidebar (smoothly sticks alongside long passages on desktop) */}
+          <aside className="lg:col-span-4 space-y-2.5 lg:sticky lg:top-[82px]">
             <p className={`font-mono text-[11px] uppercase tracking-[0.1em] px-1 ${subtleText}`}>
               Select Prompt ({componentPrompts.length})
             </p>

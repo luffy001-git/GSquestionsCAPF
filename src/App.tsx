@@ -1018,25 +1018,25 @@ export default function App() {
       id: 'calendar',
       label: 'Calendar',
       mobileLabel: 'Calendar',
-      icon: <CalendarDays className="w-5 h-5" />,
+      icon: <CalendarDays className="w-[18px] h-[18px]" strokeWidth={1.85} />,
     },
     {
       id: 'practice',
       label: 'Practice',
       mobileLabel: 'Practice',
-      icon: <BookOpenCheck className="w-5 h-5" />,
+      icon: <BookOpenCheck className="w-[18px] h-[18px]" strokeWidth={1.85} />,
     },
     {
       id: 'progress',
       label: 'Progress',
       mobileLabel: 'Progress',
-      icon: <BarChart3 className="w-5 h-5" />,
+      icon: <BarChart3 className="w-[18px] h-[18px]" strokeWidth={1.85} />,
     },
     {
       id: 'mistakes',
       label: 'Mistakes & Bookmarks',
       mobileLabel: 'Mistakes',
-      icon: <BookmarkCheck className="w-5 h-5" />,
+      icon: <BookmarkCheck className="w-[18px] h-[18px]" strokeWidth={1.85} />,
     },
   ];
 
@@ -1046,6 +1046,10 @@ export default function App() {
   const showWorkspaceSwitcher = !isInActiveObjectiveQuiz && !mistakesDrillActive;
   const workspaceScopeKey = buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch);
   const gardenIsLight = (GARDEN_THEMES[gardenPreset.theme] ?? GARDEN_THEMES.sakura).isLight;
+
+  useEffect(() => {
+    document.documentElement.dataset.gardenMode = gardenIsLight ? 'light' : 'dark';
+  }, [gardenIsLight]);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1079,7 +1083,9 @@ export default function App() {
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             aria-label="KNOWMETRY Home"
-            className="group inline-flex items-center gap-2 lg:gap-3 shrink-0 whitespace-nowrap rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#254D34]"
+            className={`group inline-flex items-center gap-2 lg:gap-3 shrink-0 whitespace-nowrap rounded-lg origin-left transition-transform duration-300 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#254D34] ${
+              headerScrolled ? 'scale-[0.94]' : 'scale-100'
+            }`}
           >
             <img
               src={`${import.meta.env.BASE_URL}logo.png`}
@@ -1169,7 +1175,7 @@ export default function App() {
       {/* Main Content Container */}
       <main
         className={`relative z-10 flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 sm:pt-5 ${
-          showMobileBottomNav ? 'pb-20 md:pb-8' : 'pb-6'
+          showMobileBottomNav ? 'pb-[84px] md:pb-8' : 'pb-6'
         }`}
       >
         {/* Subtle Cloud Sync / Auth Notice */}
@@ -1488,11 +1494,15 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Mobile Compact Bottom Tab Navigation (58px; total sticky 110px = 13% of 844px) */}
+      {/* Mobile Floating Glassmorphic Bottom Dock (56px + 10px offset; total sticky 118px = 13.98% of 844px) */}
       {showMobileBottomNav && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] bg-white/95 backdrop-blur border-t border-[#E6E2DA] grid grid-cols-4"
+          className={`md:hidden fixed bottom-[max(10px,env(safe-area-inset-bottom))] inset-x-3 mx-auto max-w-[460px] z-30 h-[56px] rounded-2xl px-1.5 backdrop-blur-xl grid grid-cols-4 items-center gap-1 transition-[background-color,border-color,box-shadow] duration-300 ${
+            gardenIsLight
+              ? 'bg-[#FAF9F6]/78 border border-[#E6E2DA]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_10px_28px_-10px_rgba(35,33,30,0.18)]'
+              : 'bg-[#171219]/76 border border-white/16 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_32px_-8px_rgba(0,0,0,0.62)]'
+          }`}
         >
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
@@ -1503,12 +1513,52 @@ export default function App() {
                 onClick={() => setActiveTab(item.id)}
                 aria-label={item.label}
                 aria-current={isActive ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-                  isActive ? 'text-[#254D34] font-semibold' : 'text-[#5E5952]'
-                }`}
+                className="relative h-full px-1 flex flex-col items-center justify-center gap-1 rounded-xl cursor-pointer touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#254D34]"
               >
-                {item.icon}
-                <span className="text-[10px] leading-none">{item.mobileLabel}</span>
+                {isActive && (
+                  <motion.span
+                    layoutId="mobile-nav-pill"
+                    aria-hidden="true"
+                    transition={{
+                      type: 'spring',
+                      stiffness: 420,
+                      damping: 32,
+                      mass: 0.7,
+                    }}
+                    className={`absolute inset-y-1 inset-x-0.5 rounded-xl border ${
+                      gardenIsLight
+                        ? 'bg-[#EBF2EC]/92 border-[#C8DACB]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)]'
+                        : 'bg-white/14 border-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                    }`}
+                  />
+                )}
+                <span
+                  aria-hidden="true"
+                  className={`relative z-10 transition-colors duration-200 ${
+                    gardenIsLight
+                      ? isActive
+                        ? 'text-[#254D34]'
+                        : 'text-[#5E5952]'
+                      : isActive
+                        ? 'text-[#A8DFBA]'
+                        : 'text-[#D6C9CD]'
+                  }`}
+                >
+                  {item.icon}
+                </span>
+                <span
+                  className={`relative z-10 text-[10.5px] leading-none tracking-[0.01em] whitespace-nowrap transition-colors duration-200 ${
+                    gardenIsLight
+                      ? isActive
+                        ? 'text-[#254D34] font-semibold'
+                        : 'text-[#5E5952] font-medium'
+                      : isActive
+                        ? 'text-[#FAF3F4] font-semibold'
+                        : 'text-[#D6C9CD]/90 font-medium'
+                  }`}
+                >
+                  {item.mobileLabel}
+                </span>
               </button>
             );
           })}

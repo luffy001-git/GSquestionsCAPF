@@ -1,11 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AnimatePresence,
+  animate,
   motion,
+  useInView,
   useMotionValueEvent,
+  useReducedMotion,
   useScroll,
   useSpring,
   useTransform,
+  useVelocity,
 } from 'motion/react';
 import { ArrowUp } from 'lucide-react';
 import { computeActiveMilestoneIndex } from '../lib/scrollPhysics';
@@ -90,7 +94,7 @@ export const ScrollToTopCompass: React.FC<ScrollToTopCompassProps> = ({
           transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
           whileHover={{ y: -2, scale: 1.04 }}
           whileTap={{ scale: 0.95 }}
-          className={`fixed bottom-[74px] md:bottom-7 right-4 sm:right-6 z-20 h-11 w-11 rounded-full flex items-center justify-center cursor-pointer backdrop-blur-md shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${
+          className={`fixed bottom-[calc(max(10px,env(safe-area-inset-bottom))+68px)] md:bottom-7 right-4 sm:right-6 z-20 h-11 w-11 rounded-full flex items-center justify-center cursor-pointer backdrop-blur-md shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${
             gardenIsLight
               ? 'bg-[#FAF9F6]/88 text-[#23211E] border border-[#E6E2DA]'
               : 'bg-[#171219]/84 text-[#FAF3F4] border border-white/18'
@@ -225,7 +229,8 @@ interface DayMilestoneRailProps {
 
 /**
  * Wide-screen (xl+) precision scrubber rail floating softly on the right edge
- * of the 50-Day Calendar. Highlights scroll position and jumps smoothly to any week.
+ * of the 50-Day Calendar. Features a continuous spring-tracked vertical filament,
+ * live scroll percentage, and smooth click-to-jump milestones.
  */
 export const DayMilestoneRail: React.FC<DayMilestoneRailProps> = ({
   milestones,
@@ -233,12 +238,19 @@ export const DayMilestoneRail: React.FC<DayMilestoneRailProps> = ({
   onJumpToDay,
 }) => {
   const { scrollYProgress } = useScroll();
+  const smoothProgress = useSpring(scrollYProgress, {
+    stiffness: 210,
+    damping: 32,
+    restDelta: 0.001,
+  });
   const [activeIdx, setActiveIdx] = useState(0);
+  const [pct, setPct] = useState(0);
   const [isVisible, setIsVisible] = useState(false);
 
   useMotionValueEvent(scrollYProgress, 'change', (latest) => {
     setActiveIdx(computeActiveMilestoneIndex(latest, milestones.length));
-    setIsVisible(latest > 0.04 && latest < 0.99);
+    setPct(Math.round(Math.max(0, Math.min(1, latest)) * 100));
+    setIsVisible(latest > 0.04 && latest < 0.995);
   });
 
   if (milestones.length < 2) return null;
@@ -246,50 +258,175 @@ export const DayMilestoneRail: React.FC<DayMilestoneRailProps> = ({
   return (
     <nav
       aria-label="Jump to calendar milestone"
-      className={`hidden xl:flex fixed right-5 top-1/2 -translate-y-1/2 z-20 flex-col items-end gap-2.5 transition-opacity duration-300 ${
+      className={`hidden xl:flex fixed right-5 top-1/2 -translate-y-1/2 z-20 flex-col items-end transition-opacity duration-300 ${
         isVisible ? 'opacity-100' : 'opacity-45 hover:opacity-100'
       }`}
     >
-      {milestones.map((m, idx) => {
-        const isActive = idx === activeIdx;
-        return (
-          <button
-            key={m.day}
-            type="button"
-            onClick={() => onJumpToDay(m.day)}
-            aria-label={`Scroll to ${m.label}`}
-            aria-current={isActive ? 'true' : undefined}
-            className="group flex items-center gap-2 py-1 pl-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] rounded"
-          >
-            <span
-              className={`font-mono text-[10px] tracking-tight px-1.5 py-0.5 rounded-md backdrop-blur-sm transition-all duration-200 ${
-                isActive
-                  ? gardenIsLight
-                    ? 'opacity-100 translate-x-0 bg-[#FAF9F6]/85 text-[#254D34] font-semibold border border-[#E6E2DA]/80'
-                    : 'opacity-100 translate-x-0 bg-[#171219]/82 text-[#A8DFBA] font-semibold border border-white/14'
-                  : gardenIsLight
-                    ? 'opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 bg-[#FAF9F6]/85 text-[#5E5952] border border-[#E6E2DA]/70'
-                    : 'opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 bg-[#171219]/82 text-[#D8CCD0] border border-white/12'
-              }`}
+      <div className="relative flex flex-col items-end gap-3.5 pr-3">
+        {/* Continuous vertical background track */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute right-[5px] top-2 bottom-2 w-[2px] rounded-full overflow-hidden ${
+            gardenIsLight ? 'bg-[#23211E]/12' : 'bg-white/14'
+          }`}
+        >
+          <motion.div
+            style={{ scaleY: smoothProgress, transformOrigin: '50% 0%' }}
+            className={`w-full h-full will-change-transform rounded-full ${
+              gardenIsLight
+                ? 'bg-gradient-to-b from-[#254D34]/65 to-[#264962]'
+                : 'bg-gradient-to-b from-[#A8DFBA]/65 to-[#8BC4E8]'
+            }`}
+          />
+        </div>
+
+        {milestones.map((m, idx) => {
+          const isActive = idx === activeIdx;
+          return (
+            <button
+              key={m.day}
+              type="button"
+              onClick={() => onJumpToDay(m.day)}
+              aria-label={`Scroll to ${m.label}`}
+              aria-current={isActive ? 'true' : undefined}
+              className="group relative flex items-center gap-2 py-0.5 pl-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] rounded"
             >
-              {m.label}
-            </span>
-            <span
-              aria-hidden="true"
-              className={`block h-[2px] rounded-full transition-all duration-300 ${
-                isActive
-                  ? gardenIsLight
-                    ? 'w-7 bg-[#254D34]'
-                    : 'w-7 bg-[#A8DFBA]'
-                  : gardenIsLight
-                    ? 'w-3.5 bg-[#23211E]/28 group-hover:w-5 group-hover:bg-[#254D34]/65'
-                    : 'w-3.5 bg-white/30 group-hover:w-5 group-hover:bg-[#A8DFBA]/75'
-              }`}
-            />
-          </button>
-        );
-      })}
+              <span
+                className={`font-mono text-[10px] tracking-tight px-1.5 py-0.5 rounded-md backdrop-blur-sm transition-all duration-200 tabular-nums ${
+                  isActive
+                    ? gardenIsLight
+                      ? 'opacity-100 translate-x-0 bg-[#FAF9F6]/88 text-[#254D34] font-semibold border border-[#E6E2DA]/85 shadow-xs'
+                      : 'opacity-100 translate-x-0 bg-[#171219]/86 text-[#A8DFBA] font-semibold border border-white/16 shadow-xs'
+                    : gardenIsLight
+                      ? 'opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 bg-[#FAF9F6]/85 text-[#5E5952] border border-[#E6E2DA]/70'
+                      : 'opacity-0 translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 bg-[#171219]/82 text-[#D8CCD0] border border-white/12'
+                }`}
+              >
+                {m.label}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`relative z-10 block h-2 w-2 rounded-full transition-all duration-300 ${
+                  isActive
+                    ? gardenIsLight
+                      ? 'scale-125 bg-[#254D34] ring-4 ring-[#254D34]/15'
+                      : 'scale-125 bg-[#A8DFBA] ring-4 ring-[#A8DFBA]/18'
+                    : gardenIsLight
+                      ? 'bg-[#23211E]/25 group-hover:bg-[#254D34]/70 group-hover:scale-110'
+                      : 'bg-white/28 group-hover:bg-[#A8DFBA]/75 group-hover:scale-110'
+                }`}
+              />
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Subtle live scroll depth percentage */}
+      <span
+        aria-hidden="true"
+        className={`mt-2.5 pr-1 font-mono text-[10px] tabular-nums transition-opacity duration-300 ${
+          isVisible
+            ? gardenIsLight
+              ? 'opacity-80 text-[#5E5952]'
+              : 'opacity-80 text-[#D8CCD0]'
+            : 'opacity-0'
+        }`}
+      >
+        {String(pct).padStart(2, '0')}%
+      </span>
     </nav>
+  );
+};
+
+interface VelocitySkewGridProps {
+  children: React.ReactNode;
+  className?: string;
+}
+
+/**
+ * Silky scroll-velocity momentum wrapper for dense card grids.
+ * Gently leans into rapid scroll velocity (±1.1deg skewY) and settles flat
+ * like silk in water. Automatically disabled when prefers-reduced-motion is enabled.
+ */
+export const VelocitySkewGrid: React.FC<VelocitySkewGridProps> = ({
+  children,
+  className = '',
+}) => {
+  const prefersReduced = useReducedMotion();
+  const { scrollY } = useScroll();
+  const velocity = useVelocity(scrollY);
+  const smoothVelocity = useSpring(velocity, {
+    stiffness: 240,
+    damping: 36,
+    mass: 0.45,
+  });
+  const skewY = useTransform(smoothVelocity, [-2600, 0, 2600], [1.05, 0, -1.05], {
+    clamp: true,
+  });
+
+  if (prefersReduced) {
+    return <div className={className}>{children}</div>;
+  }
+
+  return (
+    <motion.div
+      style={{ skewY, transformOrigin: '50% 50%' }}
+      className={`will-change-transform ${className}`}
+    >
+      {children}
+    </motion.div>
+  );
+};
+
+interface AnimatedCounterProps {
+  value: number;
+  decimals?: number;
+  suffix?: string;
+  className?: string;
+}
+
+/**
+ * Tactile spring-settled numeric counter that counts softly on mount/change.
+ * Falls back immediately to the exact target number under reduced motion.
+ */
+export const AnimatedCounter: React.FC<AnimatedCounterProps> = ({
+  value,
+  decimals = 0,
+  suffix = '',
+  className = '',
+}) => {
+  const ref = useRef<HTMLSpanElement>(null);
+  const inView = useInView(ref, { once: true, amount: 0.4 });
+  const prefersReduced = useReducedMotion();
+  const [display, setDisplay] = useState(value);
+  const prevValueRef = useRef(0);
+
+  useEffect(() => {
+    if (!inView || prefersReduced) {
+      setDisplay(value);
+      prevValueRef.current = value;
+      return;
+    }
+    const from = prevValueRef.current;
+    if (from === value) {
+      setDisplay(value);
+      return;
+    }
+    const controls = animate(from, value, {
+      duration: 0.65,
+      ease: EDITORIAL_EASE,
+      onUpdate: (latest) => setDisplay(latest),
+    });
+    prevValueRef.current = value;
+    return () => controls.stop();
+  }, [value, inView, prefersReduced]);
+
+  const formatted = decimals > 0 ? display.toFixed(decimals) : Math.round(display).toString();
+  return (
+    <span ref={ref} className={`tabular-nums ${className}`}>
+      {formatted}
+      {suffix}
+    </span>
   );
 };
 

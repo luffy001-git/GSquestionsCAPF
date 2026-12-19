@@ -16,6 +16,7 @@ import { ArrowRight, BookOpen } from 'lucide-react';
 import { getSubjectMeta } from '../data/subjects';
 import { fetchNcertWeakChapters } from '../lib/apiClient';
 import { SubjectBadge } from './QuestionBadges';
+import { ScrollReveal } from './ScrollMotionPrimitives';
 import type {
   ExamId,
   NcertChapterWeakness,
@@ -211,6 +212,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
       </div>
 
       {/* Primary KPI Strip */}
+      <ScrollReveal immediate>
       <section
         className="grid grid-cols-2 lg:grid-cols-4 gap-4"
         aria-label="Key Performance Metrics"
@@ -279,8 +281,10 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           </p>
         </div>
       </section>
+      </ScrollReveal>
 
       {/* Recharts Visualizations */}
+      <ScrollReveal delay={0.04}>
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Chart 1: Score Progression */}
         <div className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
@@ -447,9 +451,11 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           </div>
         </div>
       </section>
+      </ScrollReveal>
 
       {/* CAPF Only: All 5 Paper-I Subjects — Accuracy & Official Score Breakdown */}
       {!isCds && (
+        <ScrollReveal delay={0.06}>
         <section
           className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-5"
           aria-label="Paper-I Subject-Wise Accuracy and Score Breakdown"
@@ -561,9 +567,11 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
             })}
           </div>
         </section>
+        </ScrollReveal>
       )}
 
       {/* Weak Areas & Historical Performance */}
+      <ScrollReveal delay={0.06}>
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Weak Areas Panel (NCERT + Topic for CAPF; Weak English Topics for CDS) */}
         <div className="lg:col-span-6 rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-6 space-y-4">
@@ -794,6 +802,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           </div>
         </div>
       </section>
+      </ScrollReveal>
     </div>
   );
 };

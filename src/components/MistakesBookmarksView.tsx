@@ -29,6 +29,7 @@ import {
   QuestionStemRenderer,
   formatCdsFormatLabel,
 } from './QuestionStemRenderer';
+import { AnimatedCounter, ScrollReveal } from './ScrollMotionPrimitives';
 import type {
   ExamId,
   MistakeBookmarkItem,
@@ -1000,6 +1001,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
       </section>
 
       {/* Quiet 3-Column Typographic KPI Strip */}
+      <ScrollReveal immediate>
       <section
         className="grid grid-cols-3 gap-4 sm:gap-6 pb-6 border-b border-[#E6E2DA]"
         aria-label="Mistakes and bookmarks summary"
@@ -1007,24 +1009,25 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
         <div>
           <p className="text-xs text-[#5E5952]">Active Mistakes</p>
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-[#864427] tabular-nums">
-            {activeMistakes.length}
+            <AnimatedCounter value={activeMistakes.length} />
           </p>
         </div>
 
         <div>
           <p className="text-xs text-[#5E5952]">Bookmarked</p>
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-[#4A3966] tabular-nums">
-            {bookmarkedItems.length}
+            <AnimatedCounter value={bookmarkedItems.length} />
           </p>
         </div>
 
         <div>
           <p className="text-xs text-[#5E5952]">Mastered</p>
           <p className="mt-1 font-mono text-2xl sm:text-3xl font-semibold text-[#254D34] tabular-nums">
-            {masteredItems.length}
+            <AnimatedCounter value={masteredItems.length} />
           </p>
         </div>
       </section>
+      </ScrollReveal>
 
       {/* Interactive Filter Controls */}
       <section
