@@ -2,6 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, Clock, Sparkles } from 'lucide-react';
 import { CDS_ENGLISH_DAY_PLANS } from '../data/cds/cdsEnglishCurricula';
 import { PAPER_ONE_SUBJECTS, getSubjectMeta } from '../data/subjects';
+import { computeRowStaggerDelay } from '../lib/scrollPhysics';
+import {
+  DayMilestoneRail,
+  HeroParallaxFrame,
+  ScrollCardStaggerItem,
+  type DayMilestoneItem,
+} from './ScrollMotionPrimitives';
 import type {
   DayCurriculumBlueprint,
   ExamId,
@@ -150,11 +157,34 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
       ? Math.round(progress.averageScore * 6 * 10) / 10
       : null;
 
+  const calendarMilestones = useMemo<DayMilestoneItem[]>(() => {
+    const count = filteredBlueprints.length;
+    if (count < 15) return [];
+    const targetDays = new Set<number>();
+    targetDays.add(filteredBlueprints[0].day);
+    const step = Math.max(1, Math.floor((count - 1) / 4));
+    for (let i = step; i < count - 1; i += step) {
+      targetDays.add(filteredBlueprints[i].day);
+    }
+    targetDays.add(filteredBlueprints[count - 1].day);
+    return Array.from(targetDays)
+      .sort((a, b) => a - b)
+      .map((day) => ({ day, label: `Day ${String(day).padStart(2, '0')}` }));
+  }, [filteredBlueprints]);
+
+  const handleJumpToDay = (day: number) => {
+    const el = document.querySelector(`[data-calendar-day="${day}"]`);
+    if (el instanceof HTMLElement) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
   return (
     <div className="space-y-5 sm:space-y-7 pb-12">
-      {/* Editorial Hero Section */}
+      {/* Editorial Hero Section with scroll-linked depth recession */}
+      <HeroParallaxFrame>
       <section
-        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 transition-colors duration-500 ${
+        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 backdrop-blur-[2px] transition-colors duration-500 ${
           gardenIsLight
             ? 'bg-[#FAF9F6]/76 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
             : 'bg-[#171219]/84 sm:bg-[#171219]/76 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
@@ -375,6 +405,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
           </div>
         </div>
       </section>
+      </HeroParallaxFrame>
 
       {/* Track Filter: CDS Syllabus Blocks vs CAPF 5-Subject Switcher */}
       {isCds ? (
@@ -561,10 +592,10 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
       {/* 50-Day Calendar Section */}
       <section className="space-y-3.5 sm:space-y-5" aria-labelledby="calendar-heading">
         <div
-          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 transition-colors duration-500 ${
+          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 md:sticky md:top-[64px] md:z-20 md:rounded-t-none md:border-t-0 md:backdrop-blur-xl transition-colors duration-300 ${
             gardenIsLight
-              ? 'bg-[#FAF9F6]/68 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
-              : 'bg-[#171219]/74 sm:bg-[#171219]/62 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+              ? 'bg-[#FAF9F6]/72 md:bg-[#FAF9F6]/90 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_28px_-18px_rgba(35,33,30,0.22)]'
+              : 'bg-[#171219]/78 md:bg-[#141016]/88 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_12px_30px_-16px_rgba(0,0,0,0.62)]'
           }`}
         >
           <div className="min-w-0">
@@ -681,24 +712,24 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-            {filteredBlueprints.map((bp) => {
+            {filteredBlueprints.map((bp, idx) => {
               const summary = subjectDaySummaries[bp.day];
               const status = summary?.status ?? 'Not started';
 
               let cardClasses = gardenIsLight
-                ? 'bg-[#FAF9F6]/62 border-[#E6E2DA]/85 hover:bg-[#FAF9F6]/82 hover:border-[#254D34]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)]'
-                : 'bg-[#171219]/70 border-white/15 hover:bg-[#221A26]/80 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]';
+                ? 'bg-[#FAF9F6]/76 border-[#E6E2DA]/90 backdrop-blur-[3px] hover:bg-[#FAF9F6]/92 hover:border-[#254D34]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.28)]'
+                : 'bg-[#171219]/80 border-white/15 backdrop-blur-[3px] hover:bg-[#221A26]/92 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
               let statusTextClass = gardenIsLight ? 'text-[#5E5952]' : 'text-[#D8CCD0]';
 
               if (status === 'Completed') {
                 cardClasses = gardenIsLight
-                  ? 'bg-[#EBF2EC]/74 border-[#B8D0BC]/85 hover:bg-[#EBF2EC]/90 hover:border-[#254D34]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
-                  : 'bg-[#14261C]/68 border-[#7FB692]/35 hover:bg-[#1A3325]/82 hover:border-[#A8DFBA]/55 shadow-[inset_0_1px_0_rgba(168,223,186,0.14)]';
+                  ? 'bg-[#EBF2EC]/84 border-[#B8D0BC]/90 backdrop-blur-[3px] hover:bg-[#EBF2EC]/96 hover:border-[#254D34]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.3)]'
+                  : 'bg-[#14261C]/78 border-[#7FB692]/35 backdrop-blur-[3px] hover:bg-[#1A3325]/92 hover:border-[#A8DFBA]/55 shadow-[inset_0_1px_0_rgba(168,223,186,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
                 statusTextClass = gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]';
               } else if (status === 'In progress') {
                 cardClasses = gardenIsLight
-                  ? 'bg-[#F1EEF6]/74 border-[#CFC5E3]/85 hover:bg-[#F1EEF6]/90 hover:border-[#4A3966]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
-                  : 'bg-[#211A30]/68 border-[#BDA5E3]/35 hover:bg-[#2B223D]/82 hover:border-[#D4C0F2]/55 shadow-[inset_0_1px_0_rgba(212,192,242,0.14)]';
+                  ? 'bg-[#F1EEF6]/84 border-[#CFC5E3]/90 backdrop-blur-[3px] hover:bg-[#F1EEF6]/96 hover:border-[#4A3966]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(74,57,102,0.28)]'
+                  : 'bg-[#211A30]/78 border-[#BDA5E3]/35 backdrop-blur-[3px] hover:bg-[#2B223D]/92 hover:border-[#D4C0F2]/55 shadow-[inset_0_1px_0_rgba(212,192,242,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
                 statusTextClass = gardenIsLight ? 'text-[#4A3966]' : 'text-[#DFCCF7]';
               }
 
@@ -710,12 +741,17 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                   : activeSubjectMeta.shortName;
 
               return (
-                <button
+                <ScrollCardStaggerItem
                   key={`${effectiveTrack}-${bp.day}`}
+                  delay={computeRowStaggerDelay(idx, 5)}
+                  immediate={idx < 10}
+                >
+                <button
                   type="button"
+                  data-calendar-day={bp.day}
                   onClick={() => onOpenDay(effectiveTrack, bp.day)}
                   aria-label={`${activeSubjectMeta.shortName} Day ${bp.day}: ${bp.title}, ${status}`}
-                  className={`text-left rounded-2xl border p-3.5 sm:p-4 min-h-[146px] flex flex-col justify-between transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${cardClasses}`}
+                  className={`w-full h-full text-left rounded-2xl border p-3.5 sm:p-4 min-h-[146px] flex flex-col justify-between transition-[background-color,border-color,box-shadow] duration-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${cardClasses}`}
                 >
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -828,11 +864,20 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                     )}
                   </div>
                 </button>
+                </ScrollCardStaggerItem>
               );
             })}
           </div>
         )}
       </section>
+
+      {calendarMilestones.length >= 2 && (
+        <DayMilestoneRail
+          milestones={calendarMilestones}
+          gardenIsLight={gardenIsLight}
+          onJumpToDay={handleJumpToDay}
+        />
+      )}
     </div>
   );
 });

@@ -20,6 +20,11 @@ import {
   type SkyParticle,
   type TreeNode,
 } from '../lib/asciiGarden';
+import {
+  computeScrollParallaxOffsets,
+  computeScrollVelocityWind,
+  lerpDamped,
+} from '../lib/scrollPhysics';
 import type { GardenSoundEngine } from '../lib/gardenAudio';
 
 interface AsciiTreeBackgroundProps {
@@ -285,6 +290,11 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
     let lastMouseX = -1;
     let lastMouseY = -1;
     let mouseSpeed = 0;
+    let targetScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
+    let smoothScrollY = targetScrollY;
+    let lastScrollEventY = targetScrollY;
+    let lastScrollEventTime = performance.now();
+    let lastScrollPetalSpawn = 0;
     let lastDrawTime = performance.now();
 
     const activePreset = () => effectivePresetRef.current;
@@ -563,6 +573,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         const pLerp = Math.min(1, dt * 3.2);
         parX += (targetParX - parX) * pLerp;
         parY += (targetParY - parY) * pLerp;
+        smoothScrollY = lerpDamped(smoothScrollY, targetScrollY, 6.2, dt);
 
         if (revealedCount < totalNodes) {
           const baseRate = totalNodes / 6.5;
@@ -632,19 +643,23 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         return;
       }
 
-      const groundY = (groundRow + 0.55) * cellH;
+      const scrollPar = prefersReducedMotion
+        ? { skyY: 0, shaftX: 0, treeLayerY: [0, 0, 0] as [number, number, number], groundY: 0, moteY: 0 }
+        : computeScrollParallaxOffsets(smoothScrollY, height);
+
+      const groundY = (groundRow + 0.55) * cellH + scrollPar.groundY;
       const rootPxX = (rootX + 0.5) * cellW;
 
       // Layer 1: Single blit of cached sky + sun glow + ridges + haze + earth mound + ground tufts + grain + scanlines + vignette
       ctx.drawImage(skyCacheCanvas, 0, 0, width, height);
 
-      // Volumetric 35° diagonal light shafts breathing gently (zero string alloc via LUT)
+      // Volumetric 35° diagonal light shafts breathing gently & panning subtly on scroll
       for (let i = 0; i < 3; i++) {
         const breathe = prefersReducedMotion
           ? 0.9
           : 0.75 + 0.25 * fastSin(time * 0.35 + i * 2.1);
         const alphaIdx = Math.min(63, Math.max(0, Math.round(theme.shaftAlpha * 0.85 * breathe * 63)));
-        const bx = width * (0.04 + i * 0.24) + parX * (18 + i * 5);
+        const bx = width * (0.04 + i * 0.24) + parX * (18 + i * 5) + scrollPar.shaftX * (0.65 + i * 0.22);
         const bw = width * (0.12 + i * 0.04);
         ctx.fillStyle = shaftLut[alphaIdx];
         ctx.beginPath();
@@ -656,7 +671,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         ctx.fill();
       }
 
-      // Layer 2: Theme sky particles (LUT-indexed color, fastSin twinkle)
+      // Layer 2: Theme sky particles with gentle vertical scroll parallax
       const isSnow = theme.skyType === 'snow';
       const isClouds = theme.skyType === 'clouds';
       if (isSnow) ctx.fillStyle = skyLut[35];
@@ -665,7 +680,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
       for (let i = 0; i < skyParticles.length; i++) {
         const p = skyParticles[i];
         const px = p.x * cellW + parX * 12;
-        const py = p.y * cellH + parY * 6;
+        const py = p.y * cellH + parY * 6 + scrollPar.skyY;
         if (isSnow) {
           if (!prefersReducedMotion) {
             p.y += p.vy * dt * 4.5;
@@ -697,7 +712,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         }
       }
 
-      // Layer 3: Pre-baked shadow sprite blits (replaces 2 per-frame RadialGradient allocations)
+      // Layer 3: Pre-baked shadow sprite blits following ground parallax
       const growthFrac = totalNodes > 0 ? revealedCount / totalNodes : 0;
       if (
         growthFrac > 0.05 &&
@@ -720,12 +735,13 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         ctx.drawImage(contactShadowSprite, rootPxX + 2 - contactW, groundY + 1 - 6.5, contactW * 2, 13);
       }
 
-      // Layer 4: Settled petals with batched contact shadows
+      // Layer 4: Settled petals with batched contact shadows riding ground plane
       const settledLen = settledPetals.length;
       if (settledLen > 0) {
+        const gOffY = scrollPar.groundY;
         ctx.fillStyle = theme.contactShadow;
         const shadowOffX = cellW * 0.45;
-        const shadowOffY = cellH * 0.78;
+        const shadowOffY = cellH * 0.78 + gOffY;
         const shadowW = cellW * 0.84;
         for (let i = 0; i < settledLen; i++) {
           const s = settledPetals[i];
@@ -738,11 +754,11 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
             lastSettledStyle = s.fillStyle;
             ctx.fillStyle = s.fillStyle;
           }
-          ctx.fillText(s.char, s.pxX, s.pxY);
+          ctx.fillText(s.char, s.pxX, s.pxY + gOffY);
         }
       }
 
-      // Layer 5: Color-sorted, depth-bucketed ASCII tree (1 fillStyle switch per color instead of per glyph!)
+      // Layer 5: Color-sorted, depth-bucketed ASCII tree with multi-plane scroll parallax
       const fullyGrown = revealedCount >= totalNodes;
       const windBase = totalWind * 0.92;
       const waveAmp = 0.26 * current.windStrength;
@@ -753,6 +769,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         const bucket = layerBuckets[layer];
         const bLen = bucket.length;
         const layerPhase = layer * 0.5;
+        const layerOffY = scrollPar.treeLayerY[layer];
         for (let i = 0; i < bLen; i++) {
           const n = bucket[i];
           if (!fullyGrown && n.revealOrder >= revealedCount) continue;
@@ -764,7 +781,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
           const swayFactor = prefersReducedMotion
             ? 0
             : windBase + fastSin(time21 + n.y * 0.17 + n.x * 0.08 + layerPhase) * waveAmp;
-          ctx.fillText(n.char, n.pxX + swayFactor * n.swayPx, n.pxY);
+          ctx.fillText(n.char, n.pxX + swayFactor * n.swayPx, n.pxY + layerOffY);
         }
       }
 
@@ -807,7 +824,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
 
       // Layer 7: Foreground parallax bokeh / dust motes
       const moteParX = parX * 26;
-      const moteParY = parY * 14;
+      const moteParY = parY * 14 + scrollPar.moteY;
       for (let i = 0; i < fgMotes.length; i++) {
         const m = fgMotes[i];
         if (!prefersReducedMotion) {
@@ -820,7 +837,8 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
           0.06 + 0.09 * (0.5 + 0.5 * fastSin((prefersReducedMotion ? 0 : time * 1.4) + m.phase));
         ctx.fillStyle = shaftLut[Math.min(63, Math.max(0, Math.round(alpha * 63)))];
         ctx.beginPath();
-        ctx.arc(m.x + moteParX, m.y + moteParY, m.r, 0, Math.PI * 2);
+        const wrapY = (((m.y + moteParY) % (height + 40)) + (height + 40)) % (height + 40) - 20;
+        ctx.arc(m.x + moteParX, wrapY, m.r, 0, Math.PI * 2);
         ctx.fill();
       }
     };
@@ -859,6 +877,52 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
       triggerGust(e.clientX / Math.max(1, width), 1.5);
     };
 
+    const handleScroll = () => {
+      const now = performance.now();
+      const nextY = window.scrollY;
+      const deltaY = nextY - lastScrollEventY;
+      const dtSec = (now - lastScrollEventTime) / 1000;
+      targetScrollY = nextY;
+      lastScrollEventY = nextY;
+      lastScrollEventTime = now;
+
+      const windImpulse = computeScrollVelocityWind(deltaY, dtSec, 1.45);
+      if (windImpulse !== 0) {
+        gustVel = Math.max(-5.2, Math.min(5.2, gustVel + windImpulse * 0.65));
+        // Release 1–2 drifting petals when sweeping briskly through the page
+        if (
+          Math.abs(windImpulse) > 0.45 &&
+          now - lastScrollPetalSpawn > 180 &&
+          fallenPetals.length < 56 &&
+          revealedCount > 20
+        ) {
+          lastScrollPetalSpawn = now;
+          const sp = GARDEN_SPECIES[activePreset().species] ?? GARDEN_SPECIES.sakura;
+          const count = Math.abs(windImpulse) > 0.9 ? 2 : 1;
+          for (let k = 0; k < count; k++) {
+            const node = revealNodes[(Math.random() * revealedCount) | 0];
+            if (node && node.type === 'leaf') {
+              const pair = petalPairs[(Math.random() * petalPairs.length) | 0] ?? {
+                base: '#f2bed2',
+                lit: '#fff0eb',
+              };
+              fallenPetals.push({
+                x: node.x,
+                y: node.y,
+                vx: windImpulse * 0.85 + (Math.random() - 0.5) * 0.6,
+                vy: 0.34 + Math.random() * 0.42,
+                char: sp.petalChars[(Math.random() * sp.petalChars.length) | 0],
+                fillStyle: pair.base,
+                litStyle: pair.lit,
+                phase: Math.random() * Math.PI * 2,
+                spinSpeed: 2.3 + Math.random() * 2.5,
+              });
+            }
+          }
+        }
+      }
+    };
+
     rebuildScene(false);
     drawFrame(0);
 
@@ -866,6 +930,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
     if (!prefersReducedMotion) {
       window.addEventListener('mousemove', handleMouseMove, { passive: true });
       window.addEventListener('pointerdown', handleGardenTouch, { passive: true });
+      window.addEventListener('scroll', handleScroll, { passive: true });
       const tick = (now: number) => {
         rafId = window.requestAnimationFrame(tick);
         if (document.hidden) return;
@@ -882,6 +947,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
       window.removeEventListener('resize', handleResize);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('pointerdown', handleGardenTouch);
+      window.removeEventListener('scroll', handleScroll);
       if (rafId) window.cancelAnimationFrame(rafId);
       if (resizeRafId) window.cancelAnimationFrame(resizeRafId);
       triggerGustFnRef.current = null;

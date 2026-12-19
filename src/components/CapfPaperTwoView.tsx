@@ -16,6 +16,7 @@ import {
   type PaperTwoComponentId,
   type PaperTwoPrompt,
 } from '../data/capfPaper2/paper2Data';
+import { HeroParallaxFrame, ScrollReveal } from './ScrollMotionPrimitives';
 
 interface CapfPaperTwoViewProps {
   ownerUid: string;
@@ -191,9 +192,10 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
 
   return (
     <div className="space-y-5 sm:space-y-7 pb-12">
-      {/* Glassmorphic Editorial Hero (matches Paper I) */}
+      {/* Glassmorphic Editorial Hero (matches Paper I with scroll depth recession) */}
+      <HeroParallaxFrame>
       <section
-        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 transition-colors duration-500 ${glassPrimary}`}
+        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 backdrop-blur-[2px] transition-colors duration-500 ${glassPrimary}`}
       >
         <div className={`space-y-1.5 sm:space-y-3 pb-4 sm:pb-6 border-b ${dividerClass}`}>
           <p
@@ -248,6 +250,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
           </div>
         </div>
       </section>
+      </HeroParallaxFrame>
 
       {/* 6-Component Glassmorphic Pill Tabs & Rule Strip (matches Paper I) */}
       <section aria-label="CAPF Paper II components" className="space-y-3">
@@ -372,8 +375,8 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
               const isDone = Boolean(state.completedGrammar[item.id]);
 
               return (
+                <ScrollReveal key={item.id} immediate={idx < 2} delay={Math.min(0.12, (idx % 3) * 0.04)}>
                 <article
-                  key={item.id}
                   className={`rounded-2xl border p-4 sm:p-5 space-y-3 transition-colors duration-500 ${glassPrimary}`}
                 >
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -447,6 +450,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                     </div>
                   )}
                 </article>
+                </ScrollReveal>
               );
             })}
           </div>

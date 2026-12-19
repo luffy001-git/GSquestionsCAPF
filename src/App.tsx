@@ -14,6 +14,7 @@ import {
   LogIn,
   LogOut,
 } from 'lucide-react';
+import { MotionConfig, motion } from 'motion/react';
 import { auth, browserPopupRedirectResolver, googleAuthProvider } from './lib/firebase';
 import { classifyFirebaseAuthError } from './lib/authErrors';
 import {
@@ -83,6 +84,11 @@ import { QuizSessionView } from './components/QuizSessionView';
 import { ProgressDashboard } from './components/ProgressDashboard';
 import { MistakesBookmarksView } from './components/MistakesBookmarksView';
 import { CapfPaperTwoView } from './components/CapfPaperTwoView';
+import {
+  EDITORIAL_EASE,
+  ScrollProgressRibbon,
+  ScrollToTopCompass,
+} from './components/ScrollMotionPrimitives';
 
 type AppTab = 'calendar' | 'practice' | 'progress' | 'mistakes';
 
@@ -231,6 +237,17 @@ export default function App() {
   const [authSigningIn, setAuthSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [sessionEpoch, setSessionEpoch] = useState(0);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const next = window.scrollY > 12;
+      setHeaderScrolled((prev) => (prev === next ? prev : next));
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   const authEpochRef = useRef(0);
   const activeUidRef = useRef<string | null>(null);
@@ -1031,22 +1048,28 @@ export default function App() {
   const gardenIsLight = (GARDEN_THEMES[gardenPreset.theme] ?? GARDEN_THEMES.sakura).isLight;
 
   return (
-    <div className="relative min-h-screen bg-transparent text-[#23211E] flex flex-col">
-      <AsciiTreeBackground
-        preset={gardenPreset}
-        subdued={isInActiveObjectiveQuiz || mistakesDrillActive}
-        gustTrigger={gardenGustTrigger}
-        soundEngine={gardenSoundRef.current}
-      />
-      {/* Strict 3-Zone Top Navigation Bar (52px mobile, 64px desktop) */}
-      <header
-        className={`sticky top-0 z-30 h-[52px] md:h-16 border-b transition-colors duration-500 ${
-          gardenIsLight
-            ? 'bg-[#FAF9F6]/96 border-[#E6E2DA]'
-            : 'bg-[#181319]/95 border-white/14'
-        }`}
-      >
-        <div className="max-w-6xl mx-auto h-full px-3.5 sm:px-5 lg:px-6 flex items-center justify-between gap-2.5 sm:gap-4 lg:gap-8">
+    <MotionConfig reducedMotion="user">
+      <div className="relative min-h-screen bg-transparent text-[#23211E] flex flex-col">
+        <AsciiTreeBackground
+          preset={gardenPreset}
+          subdued={isInActiveObjectiveQuiz || mistakesDrillActive}
+          gustTrigger={gardenGustTrigger}
+          soundEngine={gardenSoundRef.current}
+        />
+        {/* Strict 3-Zone Top Navigation Bar (52px mobile, 64px desktop) */}
+        <header
+          className={`sticky top-0 z-30 h-[52px] md:h-16 border-b backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-300 ${
+            gardenIsLight
+              ? headerScrolled
+                ? 'bg-[#FAF9F6]/88 border-[#DED9CE] shadow-[0_6px_24px_-12px_rgba(35,33,30,0.16)]'
+                : 'bg-[#FAF9F6]/94 border-[#E6E2DA]'
+              : headerScrolled
+                ? 'bg-[#141016]/86 border-white/18 shadow-[0_8px_28px_-12px_rgba(0,0,0,0.55)]'
+                : 'bg-[#181319]/92 border-white/14'
+          }`}
+        >
+          <ScrollProgressRibbon gardenIsLight={gardenIsLight} />
+          <div className="max-w-6xl mx-auto h-full px-3.5 sm:px-5 lg:px-6 flex items-center justify-between gap-2.5 sm:gap-4 lg:gap-8">
           {/* Zone 1: Brand logo + wordmark linked to home */}
           <a
             href={import.meta.env.BASE_URL}
@@ -1281,14 +1304,26 @@ export default function App() {
 
         {/* CAPF Paper II Descriptive Studio (when CAPF + Paper II selected on Calendar or Practice) */}
         {(activeTab === 'calendar' || activeTab === 'practice') && isCapfPaperTwoActive ? (
-          <CapfPaperTwoView
-            key={`p2-${workspaceScopeKey}`}
-            ownerUid={user?.uid ?? 'guest'}
-            sessionScopeKey={workspaceScopeKey}
-            gardenIsLight={gardenIsLight}
-          />
+          <motion.div
+            key={`view-p2-${workspaceScopeKey}`}
+            initial={{ opacity: 0.88 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
+          >
+            <CapfPaperTwoView
+              key={`p2-${workspaceScopeKey}`}
+              ownerUid={user?.uid ?? 'guest'}
+              sessionScopeKey={workspaceScopeKey}
+              gardenIsLight={gardenIsLight}
+            />
+          </motion.div>
         ) : (
-          <>
+          <motion.div
+            key={`view-${activeTab}-${activeExam}-${workspaceScopeKey}`}
+            initial={{ opacity: 0.88 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
+          >
             {activeTab === 'calendar' && (
               <CalendarView
                 key={`${activeExam}-${workspaceScopeKey}`}
@@ -1398,7 +1433,7 @@ export default function App() {
                 )}
               </div>
             )}
-          </>
+          </motion.div>
         )}
       </main>
 
@@ -1479,7 +1514,12 @@ export default function App() {
           })}
         </nav>
       )}
+      <ScrollToTopCompass
+        gardenIsLight={gardenIsLight}
+        hidden={isInActiveObjectiveQuiz || mistakesDrillActive}
+      />
     </div>
+    </MotionConfig>
   );
 }
 

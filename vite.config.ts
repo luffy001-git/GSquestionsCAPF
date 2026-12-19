@@ -63,6 +63,7 @@ export default defineConfig(() => {
       chunkSizeWarningLimit: 650,
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(rootDir, '.'),
       },
