@@ -1498,10 +1498,10 @@ export default function App() {
       {showMobileBottomNav && (
         <nav
           aria-label="Mobile navigation"
-          className={`md:hidden fixed bottom-[max(10px,env(safe-area-inset-bottom))] inset-x-3 mx-auto max-w-[460px] z-30 h-[56px] rounded-2xl px-1.5 backdrop-blur-xl grid grid-cols-4 items-center gap-1 transition-[background-color,border-color,box-shadow] duration-300 ${
+          className={`md:hidden fixed bottom-[max(10px,env(safe-area-inset-bottom))] inset-x-3 mx-auto max-w-[460px] z-30 h-[56px] rounded-2xl px-1.5 backdrop-blur-[10px] backdrop-saturate-150 grid grid-cols-4 items-center gap-1 transition-[background-color,border-color,box-shadow] duration-300 ${
             gardenIsLight
-              ? 'bg-[#FAF9F6]/78 border border-[#E6E2DA]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_10px_28px_-10px_rgba(35,33,30,0.18)]'
-              : 'bg-[#171219]/76 border border-white/16 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_32px_-8px_rgba(0,0,0,0.62)]'
+              ? 'bg-[#FAF9F6]/38 border border-white/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.78),0_10px_28px_-10px_rgba(35,33,30,0.18)]'
+              : 'bg-[#171219]/36 border border-white/22 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_12px_32px_-10px_rgba(0,0,0,0.52)]'
           }`}
         >
           {navItems.map((item) => {
@@ -1527,8 +1527,8 @@ export default function App() {
                     }}
                     className={`absolute inset-y-1 inset-x-0.5 rounded-xl border ${
                       gardenIsLight
-                        ? 'bg-[#EBF2EC]/92 border-[#C8DACB]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.72)]'
-                        : 'bg-white/14 border-white/14 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                        ? 'bg-[#254D34]/12 border-[#254D34]/22 shadow-[inset_0_1px_0_rgba(255,255,255,0.55)]'
+                        : 'bg-white/16 border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
                     }`}
                   />
                 )}
@@ -1537,11 +1537,11 @@ export default function App() {
                   className={`relative z-10 transition-colors duration-200 ${
                     gardenIsLight
                       ? isActive
-                        ? 'text-[#254D34]'
-                        : 'text-[#5E5952]'
+                        ? 'text-[#1B3D29]'
+                        : 'text-[#3F3B36]'
                       : isActive
-                        ? 'text-[#A8DFBA]'
-                        : 'text-[#D6C9CD]'
+                        ? 'text-[#B2E8C4]'
+                        : 'text-[#E3D7DB]'
                   }`}
                 >
                   {item.icon}
@@ -1550,11 +1550,11 @@ export default function App() {
                   className={`relative z-10 text-[10.5px] leading-none tracking-[0.01em] whitespace-nowrap transition-colors duration-200 ${
                     gardenIsLight
                       ? isActive
-                        ? 'text-[#254D34] font-semibold'
-                        : 'text-[#5E5952] font-medium'
+                        ? 'text-[#1B3D29] font-semibold'
+                        : 'text-[#3F3B36] font-medium'
                       : isActive
                         ? 'text-[#FAF3F4] font-semibold'
-                        : 'text-[#D6C9CD]/90 font-medium'
+                        : 'text-[#E3D7DB] font-medium'
                   }`}
                 >
                   {item.mobileLabel}
