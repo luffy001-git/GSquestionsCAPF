@@ -12,6 +12,7 @@ import {
   VelocitySkewGrid,
   type DayMilestoneItem,
 } from './ScrollMotionPrimitives';
+import { LiquidButton } from './ui/liquid-glass-button';
 import type {
   DayCurriculumBlueprint,
   ExamId,
@@ -187,10 +188,10 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
       {/* Editorial Hero Section with scroll-linked depth recession */}
       <HeroParallaxFrame>
       <section
-        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 backdrop-blur-[2px] transition-colors duration-500 ${
+        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 transition-colors duration-500 ${
           gardenIsLight
-            ? 'bg-[#FAF9F6]/76 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)]'
-            : 'bg-[#171219]/84 sm:bg-[#171219]/76 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)]'
+            ? 'bg-[#FAF9F6]/90 border-[#DED9CE] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
+            : 'bg-[#171219]/88 border-white/18 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
         }`}
       >
         <div
@@ -224,10 +225,10 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0">
-            <button
+            <LiquidButton
               type="button"
+              size="lg"
               onClick={() => onOpenDay(effectiveTrack, recommendedDay)}
-              className="min-h-[42px] sm:min-h-[46px] px-4 sm:px-6 py-2 sm:py-2.5 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] active:scale-[0.99] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap shadow-sm"
             >
               <span>
                 {recommendedStatus === 'In progress'
@@ -237,7 +238,7 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
                     : `Start ${activeSubjectMeta.shortName} · Day ${recommendedDay}`}
               </span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
+            </LiquidButton>
           </div>
         </div>
 
@@ -595,10 +596,10 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
       {/* 50-Day Calendar Section */}
       <section className="space-y-3.5 sm:space-y-5" aria-labelledby="calendar-heading">
         <div
-          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 md:sticky md:top-[64px] md:z-20 md:rounded-t-none md:border-t-0 md:backdrop-blur-xl transition-colors duration-300 ${
+          className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 sm:gap-4 rounded-2xl border px-4 py-3 sm:px-5 sm:py-3.5 md:sticky md:top-[64px] md:z-20 md:rounded-t-none md:border-t-0 transition-colors duration-300 ${
             gardenIsLight
-              ? 'bg-[#FAF9F6]/72 md:bg-[#FAF9F6]/90 border-[#E6E2DA]/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_10px_28px_-18px_rgba(35,33,30,0.22)]'
-              : 'bg-[#171219]/78 md:bg-[#141016]/88 border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.10),0_12px_30px_-16px_rgba(0,0,0,0.62)]'
+              ? 'bg-[#FAF9F6]/92 md:bg-[#FAF9F6]/96 border-[#DED9CE] shadow-[0_8px_22px_-16px_rgba(35,33,30,0.20)]'
+              : 'bg-[#171219]/92 md:bg-[#161119]/95 border-white/18 shadow-[0_10px_26px_-16px_rgba(0,0,0,0.58)]'
           }`}
         >
           <div className="min-w-0">
@@ -735,20 +736,20 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
               const status = summary?.status ?? 'Not started';
 
               let cardClasses = gardenIsLight
-                ? 'bg-[#FAF9F6]/86 md:bg-[#FAF9F6]/76 border-[#E6E2DA]/90 md:backdrop-blur-[3px] hover:bg-[#FAF9F6]/92 hover:border-[#254D34]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.28)]'
-                : 'bg-[#171219]/88 md:bg-[#171219]/80 border-white/15 md:backdrop-blur-[3px] hover:bg-[#221A26]/92 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
-              let statusTextClass = gardenIsLight ? 'text-[#5E5952]' : 'text-[#D8CCD0]';
+                ? 'bg-[#FAF9F6]/94 border-[#DDD8CD] hover:bg-white hover:border-[#254D34]/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.85)] hover:shadow-[0_10px_24px_-14px_rgba(37,77,52,0.26)]'
+                : 'bg-[#171219]/92 border-white/16 hover:bg-[#221A26] hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] hover:shadow-[0_12px_26px_-14px_rgba(0,0,0,0.64)]';
+              let statusTextClass = gardenIsLight ? 'text-[#4A4640]' : 'text-[#E6DCE0]';
 
               if (status === 'Completed') {
                 cardClasses = gardenIsLight
-                  ? 'bg-[#EBF2EC]/90 md:bg-[#EBF2EC]/84 border-[#B8D0BC]/90 md:backdrop-blur-[3px] hover:bg-[#EBF2EC]/96 hover:border-[#254D34]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.3)]'
-                  : 'bg-[#14261C]/86 md:bg-[#14261C]/78 border-[#7FB692]/35 md:backdrop-blur-[3px] hover:bg-[#1A3325]/92 hover:border-[#A8DFBA]/55 shadow-[inset_0_1px_0_rgba(168,223,186,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
-                statusTextClass = gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]';
+                  ? 'bg-[#EBF2EC]/95 border-[#B5CEBA] hover:bg-[#E4EFE6] hover:border-[#254D34]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.80)] hover:shadow-[0_10px_24px_-14px_rgba(37,77,52,0.28)]'
+                  : 'bg-[#14261C]/92 border-[#7FB692]/38 hover:bg-[#1A3325] hover:border-[#A8DFBA]/55 shadow-[inset_0_1px_0_rgba(168,223,186,0.14)] hover:shadow-[0_12px_26px_-14px_rgba(0,0,0,0.64)]';
+                statusTextClass = gardenIsLight ? 'text-[#1F422C]' : 'text-[#B2E8C4]';
               } else if (status === 'In progress') {
                 cardClasses = gardenIsLight
-                  ? 'bg-[#F1EEF6]/90 md:bg-[#F1EEF6]/84 border-[#CFC5E3]/90 md:backdrop-blur-[3px] hover:bg-[#F1EEF6]/96 hover:border-[#4A3966]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(74,57,102,0.28)]'
-                  : 'bg-[#211A30]/86 md:bg-[#211A30]/78 border-[#BDA5E3]/35 md:backdrop-blur-[3px] hover:bg-[#2B223D]/92 hover:border-[#D4C0F2]/55 shadow-[inset_0_1px_0_rgba(212,192,242,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
-                statusTextClass = gardenIsLight ? 'text-[#4A3966]' : 'text-[#DFCCF7]';
+                  ? 'bg-[#F1EEF6]/95 border-[#CBC0E0] hover:bg-[#EAE5F3] hover:border-[#4A3966]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.80)] hover:shadow-[0_10px_24px_-14px_rgba(74,57,102,0.26)]'
+                  : 'bg-[#211A30]/92 border-[#BDA5E3]/38 hover:bg-[#2B223D] hover:border-[#D4C0F2]/55 shadow-[inset_0_1px_0_rgba(212,192,242,0.14)] hover:shadow-[0_12px_26px_-14px_rgba(0,0,0,0.64)]';
+                statusTextClass = gardenIsLight ? 'text-[#3F3059]' : 'text-[#E3D3FA]';
               }
 
               const cdsSpec = isCds ? CDS_DAY_PLAN_MAP.get(bp.day) : undefined;

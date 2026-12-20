@@ -66,7 +66,8 @@ interface SettledPetal {
   fillStyle: string;
 }
 
-const FRAME_INTERVAL_MS = 50; // ~20fps: calm botanical breeze with silky CPU/GPU performance
+const FRAME_INTERVAL_IDLE_MS = 33; // ~30fps calm idle breeze (smoother than 20fps, still light on battery)
+const FRAME_INTERVAL_SCROLL_MS = 16; // ~60fps while scrolling/gusting so parallax stays silky smooth
 const BLACK_ALPHA_LUT: string[] = buildAlphaLut([0, 0, 0], 64);
 
 function createGrainPattern(targetCtx: CanvasRenderingContext2D): CanvasPattern | null {
@@ -245,6 +246,21 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
     const grainPattern = createGrainPattern(ctx);
     const skyCacheCanvas = document.createElement('canvas');
     const sctx = skyCacheCanvas.getContext('2d');
+    const treeLayerCanvases: [HTMLCanvasElement, HTMLCanvasElement, HTMLCanvasElement] = [
+      document.createElement('canvas'),
+      document.createElement('canvas'),
+      document.createElement('canvas'),
+    ];
+    const treeLayerCtxs: [
+      CanvasRenderingContext2D | null,
+      CanvasRenderingContext2D | null,
+      CanvasRenderingContext2D | null,
+    ] = [
+      treeLayerCanvases[0].getContext('2d'),
+      treeLayerCanvases[1].getContext('2d'),
+      treeLayerCanvases[2].getContext('2d'),
+    ];
+    let treeLayersBaked = false;
 
     let castShadowSprite: HTMLCanvasElement | null = null;
     let contactShadowSprite: HTMLCanvasElement | null = null;
@@ -256,7 +272,10 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
     let resizeRafId = 0;
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr =
+      width < 768
+        ? Math.min(window.devicePixelRatio || 1, 1.5)
+        : Math.min(window.devicePixelRatio || 1, 2);
     let fontSize = 15;
     let cellW = 10;
     let cellH = 18;
@@ -498,6 +517,10 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
       }
       width = nextWidth;
       height = nextHeight;
+      dpr =
+        width < 768
+          ? Math.min(window.devicePixelRatio || 1, 1.5)
+          : Math.min(window.devicePixelRatio || 1, 2);
 
       const canvasW = Math.floor(width * dpr);
       const canvasH = Math.floor(height * dpr);
@@ -548,6 +571,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
       groundColor = batched.groundColor;
 
       paintStaticBackdrop(theme);
+      treeLayersBaked = false;
 
       if (prefersReducedMotion) {
         revealedCount = revealNodes.length;
@@ -562,6 +586,35 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
       }
     };
 
+    const bakeTreeLayerCaches = () => {
+      const cacheW = Math.floor(width * dpr);
+      const cacheH = Math.floor(height * dpr);
+      if (cacheW < 1 || cacheH < 1) return;
+      for (let layer = 0; layer <= 2; layer++) {
+        const lCanvas = treeLayerCanvases[layer];
+        const lctx = treeLayerCtxs[layer];
+        if (!lctx) continue;
+        lCanvas.width = cacheW;
+        lCanvas.height = cacheH;
+        lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        lctx.clearRect(0, 0, width, height);
+        lctx.font = `500 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
+        lctx.textBaseline = 'top';
+        lctx.textAlign = 'left';
+        const bucket = layerBuckets[layer];
+        let lastStyleIdx = -1;
+        for (let i = 0; i < bucket.length; i++) {
+          const n = bucket[i];
+          if (n.styleIdx !== lastStyleIdx) {
+            lastStyleIdx = n.styleIdx;
+            lctx.fillStyle = stylePalette[lastStyleIdx];
+          }
+          lctx.fillText(n.char, n.pxX, n.pxY);
+        }
+      }
+      treeLayersBaked = true;
+    };
+
     const drawFrame = (dt: number) => {
       const current = activePreset();
       const theme = activeTheme();
@@ -573,7 +626,7 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         const pLerp = Math.min(1, dt * 3.2);
         parX += (targetParX - parX) * pLerp;
         parY += (targetParY - parY) * pLerp;
-        smoothScrollY = lerpDamped(smoothScrollY, targetScrollY, 6.2, dt);
+        smoothScrollY = lerpDamped(smoothScrollY, targetScrollY, 11.5, dt);
 
         if (revealedCount < totalNodes) {
           const baseRate = totalNodes / 6.5;
@@ -758,30 +811,46 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         }
       }
 
-      // Layer 5: Color-sorted, depth-bucketed ASCII tree with multi-plane scroll parallax
+      // Layer 5: Offscreen-cached depth layers when grown (3 GPU blits vs ~1,200 fillText calls!)
       const fullyGrown = revealedCount >= totalNodes;
       const windBase = totalWind * 0.92;
       const waveAmp = 0.26 * current.windStrength;
       const time21 = time * 2.1;
-      let lastStyleIdx = -1;
 
-      for (let layer = 0; layer <= 2; layer++) {
-        const bucket = layerBuckets[layer];
-        const bLen = bucket.length;
-        const layerPhase = layer * 0.5;
-        const layerOffY = scrollPar.treeLayerY[layer];
-        for (let i = 0; i < bLen; i++) {
-          const n = bucket[i];
-          if (!fullyGrown && n.revealOrder >= revealedCount) continue;
-
-          if (n.styleIdx !== lastStyleIdx) {
-            lastStyleIdx = n.styleIdx;
-            ctx.fillStyle = stylePalette[lastStyleIdx];
-          }
-          const swayFactor = prefersReducedMotion
+      if (fullyGrown) {
+        if (!treeLayersBaked) {
+          bakeTreeLayerCaches();
+        }
+        for (let layer = 0; layer <= 2; layer++) {
+          const lCanvas = treeLayerCanvases[layer];
+          if (lCanvas.width < 1 || lCanvas.height < 1) continue;
+          const layerOffY = scrollPar.treeLayerY[layer];
+          const layerSwayX = prefersReducedMotion
             ? 0
-            : windBase + fastSin(time21 + n.y * 0.17 + n.x * 0.08 + layerPhase) * waveAmp;
-          ctx.fillText(n.char, n.pxX + swayFactor * n.swayPx, n.pxY + layerOffY);
+            : (windBase + fastSin(time * 0.95 + layer * 0.7) * waveAmp * 0.85) *
+              (layer === 0 ? 1.8 : layer === 1 ? 3.2 : 4.6);
+          ctx.drawImage(lCanvas, layerSwayX, layerOffY, width, height);
+        }
+      } else {
+        let lastStyleIdx = -1;
+        for (let layer = 0; layer <= 2; layer++) {
+          const bucket = layerBuckets[layer];
+          const bLen = bucket.length;
+          const layerPhase = layer * 0.5;
+          const layerOffY = scrollPar.treeLayerY[layer];
+          for (let i = 0; i < bLen; i++) {
+            const n = bucket[i];
+            if (n.revealOrder >= revealedCount) continue;
+
+            if (n.styleIdx !== lastStyleIdx) {
+              lastStyleIdx = n.styleIdx;
+              ctx.fillStyle = stylePalette[lastStyleIdx];
+            }
+            const swayFactor = prefersReducedMotion
+              ? 0
+              : windBase + fastSin(time21 + n.y * 0.17 + n.x * 0.08 + layerPhase) * waveAmp;
+            ctx.fillText(n.char, n.pxX + swayFactor * n.swayPx, n.pxY + layerOffY);
+          }
         }
       }
 
@@ -935,8 +1004,15 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
         rafId = window.requestAnimationFrame(tick);
         if (document.hidden) return;
         const elapsed = now - lastDrawTime;
-        if (elapsed < FRAME_INTERVAL_MS) return;
-        const dt = Math.min(0.06, Math.max(0.001, elapsed / 1000));
+        const isActiveScroll =
+          now - lastScrollEventTime < 260 ||
+          Math.abs(targetScrollY - smoothScrollY) > 0.6 ||
+          Math.abs(gustVel) > 0.25;
+        const targetInterval = isActiveScroll
+          ? FRAME_INTERVAL_SCROLL_MS
+          : FRAME_INTERVAL_IDLE_MS;
+        if (elapsed < targetInterval) return;
+        const dt = Math.min(0.05, Math.max(0.001, elapsed / 1000));
         lastDrawTime = now;
         drawFrame(dt);
       };

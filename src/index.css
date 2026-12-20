@@ -54,7 +54,6 @@
   html {
     font-family: var(--font-sans);
     color: var(--color-ink);
-    scroll-behavior: smooth;
     scroll-padding-top: 84px;
   }
 
@@ -137,20 +136,19 @@
     -webkit-transform: translate3d(0, 0, 0);
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
-    -webkit-backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
-    backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
+    -webkit-backdrop-filter: blur(10px) saturate(145%) brightness(1.03);
+    backdrop-filter: blur(10px) saturate(145%) brightness(1.03);
     background: linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.44) 0%,
-      rgba(255, 255, 255, 0.16) 52%,
-      rgba(246, 244, 238, 0.28) 100%
+      rgba(255, 255, 255, 0.80) 0%,
+      rgba(248, 246, 241, 0.68) 54%,
+      rgba(244, 241, 234, 0.76) 100%
     );
     box-shadow:
-      inset 0 1px 1px rgba(255, 255, 255, 0.92),
-      inset 0 -1px 2px rgba(255, 255, 255, 0.45),
-      inset 0 0 12px rgba(255, 255, 255, 0.18),
-      0 14px 36px -12px rgba(35, 33, 30, 0.24),
-      0 2px 8px -2px rgba(35, 33, 30, 0.08);
+      inset 0 1px 1px rgba(255, 255, 255, 0.94),
+      inset 0 -1px 1.5px rgba(255, 255, 255, 0.55),
+      0 12px 28px -12px rgba(35, 33, 30, 0.24),
+      0 2px 6px -2px rgba(35, 33, 30, 0.08);
   }
 
 .apple-glass-dock::before,
@@ -207,20 +205,19 @@
 
 html[data-garden-mode="dark"] .apple-glass-dock,
 html[data-garden-mode="dark"] .apple-glass-orb {
-  -webkit-backdrop-filter: blur(16px) saturate(190%) brightness(1.12);
-  backdrop-filter: blur(16px) saturate(190%) brightness(1.12);
+  -webkit-backdrop-filter: blur(10px) saturate(145%) brightness(1.06);
+  backdrop-filter: blur(10px) saturate(145%) brightness(1.06);
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.13) 0%,
-    rgba(26, 20, 29, 0.24) 48%,
-    rgba(18, 13, 21, 0.34) 100%
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(24, 19, 27, 0.62) 44%,
+    rgba(16, 12, 19, 0.72) 100%
   );
   box-shadow:
-    inset 0 1px 0.75px rgba(255, 255, 255, 0.38),
-    inset 0 -1px 1.5px rgba(255, 255, 255, 0.14),
-    inset 0 0 18px rgba(255, 255, 255, 0.05),
-    0 16px 40px -10px rgba(0, 0, 0, 0.58),
-    0 2px 8px -2px rgba(0, 0, 0, 0.28);
+    inset 0 1px 0.75px rgba(255, 255, 255, 0.36),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.12),
+    0 14px 32px -10px rgba(0, 0, 0, 0.58),
+    0 2px 6px -2px rgba(0, 0, 0, 0.28);
 }
 
 html[data-garden-mode="dark"] .apple-glass-dock::before,
@@ -263,43 +260,41 @@ html[data-garden-mode="dark"] .apple-glass-pill {
   -webkit-transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  -webkit-backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
-  backdrop-filter: blur(14px) saturate(190%) brightness(1.04);
+  -webkit-backdrop-filter: blur(10px) saturate(145%) brightness(1.03);
+  backdrop-filter: blur(10px) saturate(145%) brightness(1.03);
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.50) 0%,
-    rgba(250, 249, 246, 0.24) 68%,
-    rgba(246, 244, 238, 0.34) 100%
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(250, 249, 246, 0.72) 68%,
+    rgba(246, 244, 238, 0.78) 100%
   );
-  border-bottom: 1px solid rgba(255, 255, 255, 0.72);
+  border-bottom: 1px solid rgba(222, 217, 206, 0.90);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.90),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.38),
-    0 6px 24px -14px rgba(35, 33, 30, 0.14);
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 6px 20px -14px rgba(35, 33, 30, 0.14);
 }
 
 .apple-glass-header[data-scrolled="true"] {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.58) 0%,
-    rgba(250, 249, 246, 0.32) 68%,
-    rgba(246, 244, 238, 0.42) 100%
+    rgba(255, 255, 255, 0.90) 0%,
+    rgba(250, 249, 246, 0.80) 68%,
+    rgba(246, 244, 238, 0.86) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.42),
-    0 10px 30px -14px rgba(35, 33, 30, 0.22);
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 10px 26px -14px rgba(35, 33, 30, 0.22);
 }
 
 .apple-glass-header::after {
   content: '';
   position: absolute;
   inset: 0 0 auto 0;
-  height: 46%;
+  height: 44%;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.36) 0%,
-    rgba(255, 255, 255, 0.04) 70%,
+    rgba(255, 255, 255, 0.30) 0%,
+    rgba(255, 255, 255, 0.03) 70%,
     transparent 100%
   );
   pointer-events: none;
@@ -307,38 +302,36 @@ html[data-garden-mode="dark"] .apple-glass-pill {
 }
 
 html[data-garden-mode="dark"] .apple-glass-header {
-  -webkit-backdrop-filter: blur(16px) saturate(190%) brightness(1.12);
-  backdrop-filter: blur(16px) saturate(190%) brightness(1.12);
+  -webkit-backdrop-filter: blur(10px) saturate(145%) brightness(1.06);
+  backdrop-filter: blur(10px) saturate(145%) brightness(1.06);
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.10) 0%,
-    rgba(24, 19, 25, 0.26) 54%,
-    rgba(18, 13, 21, 0.38) 100%
+    rgba(24, 19, 26, 0.68) 48%,
+    rgba(17, 13, 20, 0.78) 100%
   );
-  border-bottom: 1px solid rgba(255, 255, 255, 0.20);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.10),
-    0 8px 28px -14px rgba(0, 0, 0, 0.44);
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 8px 24px -14px rgba(0, 0, 0, 0.44);
 }
 
 html[data-garden-mode="dark"] .apple-glass-header[data-scrolled="true"] {
   background: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.12) 0%,
-    rgba(22, 17, 24, 0.34) 56%,
-    rgba(16, 12, 19, 0.46) 100%
+    rgba(20, 16, 23, 0.76) 48%,
+    rgba(15, 11, 18, 0.86) 100%
   );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.12),
-    0 12px 34px -12px rgba(0, 0, 0, 0.60);
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 12px 30px -12px rgba(0, 0, 0, 0.60);
 }
 
 html[data-garden-mode="dark"] .apple-glass-header::after {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.12) 0%,
     rgba(255, 255, 255, 0.02) 70%,
     transparent 100%
   );

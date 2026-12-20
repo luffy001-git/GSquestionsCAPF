@@ -9,7 +9,6 @@ import {
   useScroll,
   useSpring,
   useTransform,
-  useVelocity,
 } from 'motion/react';
 import { ArrowUp } from 'lucide-react';
 import { computeActiveMilestoneIndex } from '../lib/scrollPhysics';
@@ -147,21 +146,13 @@ export const HeroParallaxFrame: React.FC<HeroParallaxFrameProps> = ({
     target: ref,
     offset: ['start start', 'end start'],
   });
-  const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 180,
-    damping: 30,
-    restDelta: 0.001,
-  });
-
-  const y = useTransform(smoothProgress, [0, 1], [0, 26]);
-  const scale = useTransform(smoothProgress, [0, 1], [1, 0.972]);
-  const opacity = useTransform(smoothProgress, [0, 1], [1, 0.8]);
+  const y = useTransform(scrollYProgress, [0, 1], [0, 16]);
+  const scale = useTransform(scrollYProgress, [0, 1], [1, 0.985]);
 
   return (
     <div ref={ref} className={className}>
       <motion.div
-        style={{ y, scale, opacity, transformOrigin: '50% 0%' }}
-        className="will-change-transform"
+        style={{ y, scale, transformOrigin: '50% 0%' }}
       >
         {children}
       </motion.div>
@@ -342,38 +333,14 @@ interface VelocitySkewGridProps {
 }
 
 /**
- * Silky scroll-velocity momentum wrapper for dense card grids.
- * Gently leans into rapid scroll velocity (±1.1deg skewY) and settles flat
- * like silk in water. Automatically disabled when prefers-reduced-motion is enabled.
+ * Zero-jank grid container preserving stable sub-pixel typography at any FPS.
+ * (Replaces diagonal velocity skew which caused text shimmer during scrolling.)
  */
 export const VelocitySkewGrid: React.FC<VelocitySkewGridProps> = ({
   children,
   className = '',
 }) => {
-  const prefersReduced = useReducedMotion();
-  const { scrollY } = useScroll();
-  const velocity = useVelocity(scrollY);
-  const smoothVelocity = useSpring(velocity, {
-    stiffness: 240,
-    damping: 36,
-    mass: 0.45,
-  });
-  const skewY = useTransform(smoothVelocity, [-2600, 0, 2600], [1.05, 0, -1.05], {
-    clamp: true,
-  });
-
-  if (prefersReduced) {
-    return <div className={className}>{children}</div>;
-  }
-
-  return (
-    <motion.div
-      style={{ skewY, transformOrigin: '50% 50%' }}
-      className={`will-change-transform ${className}`}
-    >
-      {children}
-    </motion.div>
-  );
+  return <div className={className}>{children}</div>;
 };
 
 interface AnimatedCounterProps {
@@ -448,12 +415,10 @@ export const ScrollCardStaggerItem: React.FC<ScrollCardStaggerItemProps> = ({
   if (immediate) {
     return (
       <motion.div
-        initial={{ opacity: 1, y: 10 }}
+        initial={{ opacity: 1, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.34, delay: Math.min(0.12, delay), ease: EDITORIAL_EASE }}
-        whileHover={{ y: -3 }}
-        whileTap={{ scale: 0.985 }}
-        className={`h-full will-change-transform ${className}`}
+        transition={{ duration: 0.24, delay: Math.min(0.08, delay), ease: EDITORIAL_EASE }}
+        className={`h-full transition-transform duration-200 ease-out hover:-translate-y-0.5 active:scale-[0.985] ${className}`}
       >
         {children}
       </motion.div>
@@ -461,16 +426,10 @@ export const ScrollCardStaggerItem: React.FC<ScrollCardStaggerItemProps> = ({
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 1, y: 12, scale: 0.988 }}
-      whileInView={{ opacity: 1, y: 0, scale: 1 }}
-      viewport={{ once: true, amount: 0.01, margin: '80px 0px 120px 0px' }}
-      transition={{ duration: 0.24, delay: Math.min(0.06, delay), ease: EDITORIAL_EASE }}
-      whileHover={{ y: -3 }}
-      whileTap={{ scale: 0.985 }}
-      className={`h-full will-change-transform ${className}`}
+    <div
+      className={`h-full transition-transform duration-200 ease-out hover:-translate-y-0.5 active:scale-[0.985] ${className}`}
     >
       {children}
-    </motion.div>
+    </div>
   );
 };

@@ -199,7 +199,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
       {/* Glassmorphic Editorial Hero (matches Paper I with scroll depth recession) */}
       <HeroParallaxFrame>
       <section
-        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 backdrop-blur-[2px] transition-colors duration-500 ${glassPrimary}`}
+        className={`rounded-2xl border px-4 py-4 sm:px-6 sm:py-6 transition-colors duration-500 ${glassPrimary}`}
       >
         <div className={`space-y-1.5 sm:space-y-3 pb-4 sm:pb-6 border-b ${dividerClass}`}>
           <p
