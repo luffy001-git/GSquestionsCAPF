@@ -58,7 +58,9 @@ import {
   clearLocalStudyData,
   deleteSessionDraftFromFirestore,
   ensureFirestoreUserProfile,
+  fetchAttemptTelemetryFromFirestore,
   loadLocalStudyData,
+  persistAttemptTelemetryToFirestore,
   persistQuizAttemptToFirestore,
   persistSessionDraftToFirestore,
   saveLocalStudyData,
@@ -77,6 +79,10 @@ import type {
   StoredQuizAttempt,
   StudyExtrasState,
 } from './types/quiz';
+import {
+  attachTelemetryToGradedResult,
+  type PaperTelemetryReport,
+} from './lib/behavioralTelemetry';
 import { CalendarView } from './components/CalendarView';
 import { AsciiTreeBackground } from './components/AsciiTreeBackground';
 import { GardenAmbianceControl } from './components/GardenAmbianceControl';
@@ -273,6 +279,7 @@ export default function App() {
   const draftsRef = useRef(drafts);
   const attemptsRef = useRef(attempts);
   const studyExtrasRef = useRef(studyExtras);
+  const attemptTelemetryRef = useRef<Map<string, PaperTelemetryReport>>(new Map());
   draftsRef.current = drafts;
   attemptsRef.current = attempts;
   studyExtrasRef.current = studyExtras;
@@ -311,6 +318,7 @@ export default function App() {
 
       draftsRef.current = {};
       attemptsRef.current = [];
+      attemptTelemetryRef.current.clear();
       setDrafts({});
       setAttempts([]);
 
@@ -605,8 +613,12 @@ export default function App() {
             ) {
               return;
             }
-            attemptsRef.current = nextAttempts;
-            setAttempts(nextAttempts);
+            const hydrated = nextAttempts.map((att) => {
+              const t = attemptTelemetryRef.current.get(att.id);
+              return t ? { ...att, telemetry: t } : att;
+            });
+            attemptsRef.current = hydrated;
+            setAttempts(hydrated);
           },
           onError: (err) => {
             if (!isMounted || activeUidRef.current !== boundUid) return;
@@ -779,7 +791,8 @@ export default function App() {
       track: PracticeTrackSlug,
       day: number,
       answers: Record<string, OptionKey | null>,
-      callerScopeKey?: string
+      callerScopeKey?: string,
+      telemetry?: PaperTelemetryReport
     ): Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }> => {
       const expectedUid = user?.uid ?? null;
       const expectedEpoch = sessionEpoch;
@@ -804,7 +817,7 @@ export default function App() {
       }
       const ownerUid = expectedUid ?? 'local-learner';
 
-      const graded = await gradeDayQuiz(day, answers, idToken, track);
+      const graded = await gradeDayQuiz(day, answers, idToken, track, telemetry);
       if (!assertSessionActive()) {
         throw new Error('Session changed while grading.');
       }
@@ -819,6 +832,18 @@ export default function App() {
 
       if (user && expectedUid) {
         await persistQuizAttemptToFirestore(expectedUid, storedAttempt);
+        if (graded.telemetry && assertSessionActive()) {
+          void persistAttemptTelemetryToFirestore(
+            expectedUid,
+            storedAttempt.id,
+            graded.telemetry
+          ).catch((err) => {
+            console.warn(
+              'Telemetry sync skipped:',
+              err instanceof Error ? err.message : 'Unknown error'
+            );
+          });
+        }
         if (assertSessionActive()) {
           void deleteSessionDraftFromFirestore(expectedUid, day, track).catch(() => {});
         }
@@ -834,6 +859,38 @@ export default function App() {
       }
 
       return { graded, attempt: storedAttempt };
+    },
+    [user, sessionEpoch]
+  );
+
+  const handleAttachAttemptTelemetry = useCallback(
+    (attemptId: string, telemetry: PaperTelemetryReport, callerScopeKey?: string) => {
+      const expectedUid = user?.uid ?? null;
+      const expectedEpoch = sessionEpoch;
+      if (
+        !isSessionWriteAllowed({
+          signingOut: signingOutRef.current,
+          expectedEpoch,
+          currentEpoch: authEpochRef.current,
+          expectedUid,
+          currentUid: activeUidRef.current,
+          expectedScopeKey: callerScopeKey,
+          currentScopeKey: buildWorkspaceScopeKey(activeUidRef.current, authEpochRef.current),
+        })
+      ) {
+        return;
+      }
+
+      attemptTelemetryRef.current.set(attemptId, telemetry);
+      const nextAttempts = attemptsRef.current.map((att) =>
+        att.id === attemptId ? { ...att, telemetry } : att
+      );
+      attemptsRef.current = nextAttempts;
+      setAttempts(nextAttempts);
+
+      if (!user) {
+        saveLocalStudyData({ drafts: draftsRef.current, attempts: nextAttempts });
+      }
     },
     [user, sessionEpoch]
   );
@@ -867,7 +924,17 @@ export default function App() {
       if (!assertSessionActive()) {
         throw new Error('Session changed while loading review.');
       }
-      return result;
+
+      let telemetry =
+        attempt.telemetry ?? attemptTelemetryRef.current.get(attempt.id);
+      if (!telemetry && user && expectedUid && attempt.day >= 1) {
+        telemetry = await fetchAttemptTelemetryFromFirestore(expectedUid, attempt.id);
+        if (telemetry && assertSessionActive()) {
+          attemptTelemetryRef.current.set(attempt.id, telemetry);
+        }
+      }
+
+      return telemetry ? attachTelemetryToGradedResult(result, telemetry) : result;
     },
     [user, sessionEpoch]
   );
@@ -1381,6 +1448,7 @@ export default function App() {
                     }}
                     bookmarkedIds={studyExtras.bookmarkedIds}
                     onToggleBookmark={handleToggleBookmark}
+                    onAttachAttemptTelemetry={handleAttachAttemptTelemetry}
                     gardenIsLight={gardenIsLight}
                   />
                 )}

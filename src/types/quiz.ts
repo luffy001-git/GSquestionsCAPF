@@ -1,3 +1,9 @@
+import type {
+  BehavioralDiagnosis,
+  PaperTelemetryReport,
+  QuestionTelemetryReport,
+} from '../lib/behavioralTelemetry';
+
 export type ExamId = 'capf' | 'cds';
 
 export type CapfPaperId = 'paper-1' | 'paper-2';
@@ -59,9 +65,37 @@ export type DifficultyLevel = 'Basic' | 'Standard' | 'Advanced' | 'Challenging';
 export type DifficultyTier = 'Easy' | 'Medium' | 'Hard';
 export type NumericDifficultyLevel = 1 | 2 | 3 | 4 | 5;
 
+export type CompetitionMode = 'qualifying' | 'standard' | 'strict' | 'topper';
+export type StrategyTag = 'MUST_SOLVE' | 'SOLVE_CAREFULLY' | 'STRATEGIC_SKIP_TRAP';
+
+export interface QuestionPsychometrics {
+  id: string | number;
+  irtDifficulty: number;
+  irtDiscrimination: number;
+  guessFloor: number;
+  trapRisk: number;
+  expectedTimeSec: number;
+}
+
+export interface PaperConfig {
+  positiveMarks: number;
+  negativeMarks: number;
+  allowedDurationSec: number;
+  mode?: CompetitionMode;
+  completedAttemptScores?: number[];
+  targetPercentile?: number;
+}
+
 export interface CutoffParams {
   p: number;
   a: number;
+}
+
+export interface CutoffTiers {
+  qualifying: number;
+  general: number;
+  strictSafe: number;
+  topperBenchmark: number;
 }
 
 export interface CutoffSummary {
@@ -74,6 +108,12 @@ export interface CutoffSummary {
   byDifficultyLevel: Record<NumericDifficultyLevel, number>;
   positiveMarks: number;
   negativePenalty: number;
+  mode?: CompetitionMode;
+  tiers?: CutoffTiers;
+  timeCrunchRatio?: number;
+  timeFactor?: number;
+  totalIdealTimeSec?: number;
+  empiricalWeight?: number;
 }
 
 export type SourceClassification =
@@ -116,6 +156,14 @@ export interface LegacyQuestionSeed {
   questionCutoff?: number;
   cutoffWeight?: number;
   sourceRef?: string;
+  irtDifficulty?: number;
+  irtDiscrimination?: number;
+  guessFloor?: number;
+  trapRisk?: number;
+  expectedTimeSec?: number;
+  strategyTag?: StrategyTag;
+  expectedAccuracyPct?: number;
+  expectedSkipPct?: number;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   sourceReference: string;
@@ -142,6 +190,14 @@ export interface QuestionRecord {
   questionCutoff?: number;
   cutoffWeight?: number;
   sourceRef?: string;
+  irtDifficulty?: number;
+  irtDiscrimination?: number;
+  guessFloor?: number;
+  trapRisk?: number;
+  expectedTimeSec?: number;
+  strategyTag?: StrategyTag;
+  expectedAccuracyPct?: number;
+  expectedSkipPct?: number;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
@@ -178,6 +234,14 @@ export interface PublicQuestion {
   questionCutoff?: number;
   cutoffWeight?: number;
   sourceRef?: string;
+  irtDifficulty?: number;
+  irtDiscrimination?: number;
+  guessFloor?: number;
+  trapRisk?: number;
+  expectedTimeSec?: number;
+  strategyTag?: StrategyTag;
+  expectedAccuracyPct?: number;
+  expectedSkipPct?: number;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
@@ -224,6 +288,14 @@ export interface QuestionReviewItem {
   cutoffWeight?: number;
   cumulativeCutoff?: number;
   sourceRef?: string;
+  irtDifficulty?: number;
+  irtDiscrimination?: number;
+  guessFloor?: number;
+  trapRisk?: number;
+  expectedTimeSec?: number;
+  strategyTag?: StrategyTag;
+  expectedAccuracyPct?: number;
+  expectedSkipPct?: number;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
@@ -248,6 +320,7 @@ export interface QuestionReviewItem {
   isUnanswered: boolean;
   marksAwarded: number;
   explanation: string;
+  telemetry?: QuestionTelemetryReport;
 }
 
 export interface SubjectBreakdownEntry {
@@ -301,6 +374,7 @@ export interface GradedQuizResult {
   liveCutoff?: number;
   finalCutoff?: number;
   cutoffPercent?: number;
+  cutoffTiers?: CutoffTiers;
   cutoffSummary?: CutoffSummary;
   accuracyPct: number;
   markingScheme: {
@@ -313,6 +387,7 @@ export interface GradedQuizResult {
   topicBreakdown: TopicBreakdownEntry[];
   reviews: QuestionReviewItem[];
   gradedAt: string;
+  telemetry?: PaperTelemetryReport;
 }
 
 export interface StoredQuizAttempt {
@@ -337,6 +412,7 @@ export interface StoredQuizAttempt {
   subjectBreakdown: SubjectBreakdownEntry[];
   topicBreakdown: TopicBreakdownEntry[];
   submittedAt: string; // ISO string
+  telemetry?: PaperTelemetryReport;
 }
 
 export interface DailySessionDraft {
@@ -442,6 +518,14 @@ export interface MistakeBookmarkItem {
   questionCutoff?: number;
   cutoffWeight?: number;
   sourceRef?: string;
+  irtDifficulty?: number;
+  irtDiscrimination?: number;
+  guessFloor?: number;
+  trapRisk?: number;
+  expectedTimeSec?: number;
+  strategyTag?: StrategyTag;
+  expectedAccuracyPct?: number;
+  expectedSkipPct?: number;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
@@ -470,6 +554,9 @@ export interface MistakeBookmarkItem {
   solutionUnlocked: boolean;
   correctOption: OptionKey | null;
   explanation: string | null;
+  telemetry?: QuestionTelemetryReport;
+  lastDiagnosis?: BehavioralDiagnosis;
+  lastConfidenceScore?: number;
 }
 
 export interface MistakesDrillResult {
@@ -483,4 +570,5 @@ export interface MistakesDrillResult {
   stillIncorrectIds: string[];
   reviews: QuestionReviewItem[];
   gradedAt: string;
+  telemetry?: PaperTelemetryReport;
 }

@@ -13,6 +13,8 @@ import {
   SlidingWindowRateLimiter,
   SubjectPracticeGradePayloadSchema,
   SubjectSlugParamSchema,
+  TelemetryAnalyzePayloadSchema,
+  TelemetryReportPayloadSchema,
   createBasicBotProtectionMiddleware,
   createSecurityHeadersMiddleware,
   extractClientKey,
@@ -162,6 +164,18 @@ test('createSecurityHeadersMiddleware sets CSP, nosniff, and no-store on quiz ro
   assert.match(headers['Content-Security-Policy'], /https:\/\/\*\.firebaseapp\.com/);
   assert.match(headers['Content-Security-Policy'], /https:\/\/accounts\.google\.com/);
   assert.doesNotMatch(headers['Content-Security-Policy'], /unsafe-eval/);
+
+  const telemetryHeaders: Record<string, string> = {};
+  middleware(
+    { path: '/api/telemetry/analyze' } as unknown as Request,
+    {
+      setHeader(name: string, value: string) {
+        telemetryHeaders[name] = value;
+      },
+    } as unknown as Response,
+    () => {}
+  );
+  assert.equal(telemetryHeaders['Cache-Control'], 'no-store');
 });
 
 test('classifyFirebaseAuthError distinguishes popup restrictions, unauthorized domains, and manual closes', () => {
@@ -392,4 +406,86 @@ test('Strict Zod schemas reject unexpected fields, oversized queries, and invali
   assert.equal(GardenPresetQuerySchema.safeParse({ theme: 'neon' }).success, false);
   assert.equal(GardenPresetQuerySchema.safeParse({ extra: 'nope' }).success, false);
 });
+
+test('Telemetry Zod schemas accept valid reports and reject out-of-range or spoofed payloads', () => {
+  const validReport = {
+    perQuestion: [
+      {
+        questionId: 'CAPF-D01-Q01',
+        pointerMode: 'mouse',
+        timing: {
+          totalActiveSec: 18.5,
+          firstVisitSec: 18.5,
+          revisitSec: 0,
+          visitCount: 1,
+          awaySec: 0,
+          idleSec: 0,
+          timeToFirstInteractionSec: 10.2,
+          timeToFirstSelectionSec: 15.1,
+          commitLatencySec: 3.4,
+          paceRatio: 0.37,
+        },
+        behavior: {
+          optionSwitchCount: 0,
+          hadPingPongLoop: false,
+          clearCount: 0,
+          reviewToggleCount: 0,
+          hoverOscillations: 0,
+          postSelectionHoverCount: 0,
+          stemRevisitCount: 0,
+          wasSubReadingTimeRush: false,
+          firstSelectedOption: 'B',
+          finalSelectedOption: 'B',
+        },
+        confidence: {
+          score: 84,
+          tier: 'HIGH',
+          breakdown: { stability: 100, pace: 100, exploration: 100, commitment: 90 },
+        },
+        diagnosis: 'CONFIDENT_MASTERY',
+      },
+    ],
+    summary: {
+      avgConfidence: 84,
+      rightToWrongSwitches: 0,
+      dangerousMisconceptions: 0,
+      luckyGuesses: 0,
+      timeTrapSinks: 0,
+      smartSkips: 0,
+    },
+  };
+
+  assert.equal(TelemetryReportPayloadSchema.safeParse(validReport).success, true);
+  assert.equal(
+    GradePayloadSchema.safeParse({
+      day: 1,
+      answers: { 'CAPF-D01-Q01': 'B' },
+      telemetry: validReport,
+    }).success,
+    true
+  );
+  assert.equal(
+    TelemetryAnalyzePayloadSchema.safeParse({
+      practiceSubject: 'general-science',
+      day: 1,
+      answers: { 'CAPF-D01-Q01': 'B' },
+      telemetry: validReport,
+    }).success,
+    true
+  );
+
+  // Reject impossible negative timing / >100 confidence score / invalid diagnosis enum
+  const badTiming = structuredClone(validReport);
+  badTiming.perQuestion[0].timing.totalActiveSec = -5;
+  assert.equal(TelemetryReportPayloadSchema.safeParse(badTiming).success, false);
+
+  const badConfidence = structuredClone(validReport);
+  badConfidence.perQuestion[0].confidence.score = 150;
+  assert.equal(TelemetryReportPayloadSchema.safeParse(badConfidence).success, false);
+
+  const badDiag = structuredClone(validReport);
+  (badDiag.perQuestion[0] as { diagnosis: string }).diagnosis = 'ADMIN_OVERRIDE';
+  assert.equal(TelemetryReportPayloadSchema.safeParse(badDiag).success, false);
+});
+
 

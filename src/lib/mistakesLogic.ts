@@ -19,10 +19,11 @@ import {
 } from './scoring';
 import { formatNcertChapterLabel, resolveNcertRefForQuestion } from './ncertMapping';
 import {
-  DIFFICULTY_CUTOFF_PARAMS,
+  THETA_BY_MODE,
+  deriveQuestionPsychometrics,
   deriveSourceRef,
+  evaluateQuestionCutoff,
   getMarkingForQuestion,
-  getQuestionCutoff,
   resolveQuestionDifficultyLevel,
 } from './cutoffEngine';
 
@@ -291,14 +292,18 @@ export function aggregateMistakesAndBookmarks(
 
     const difficultyLevel = resolveQuestionDifficultyLevel(q);
     const { positiveMarks, negativePenalty } = getMarkingForQuestion(q);
+    const psych = deriveQuestionPsychometrics(q);
+    const evalRes = evaluateQuestionCutoff(
+      psych,
+      THETA_BY_MODE.standard,
+      positiveMarks,
+      negativePenalty,
+      1.0
+    );
     const questionCutoff =
       typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
         ? q.questionCutoff
-        : getQuestionCutoff(difficultyLevel, positiveMarks, negativePenalty);
-    const cutoffWeight =
-      typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
-        ? q.cutoffWeight
-        : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+        : evalRes.questionCutoff;
 
     items.push({
       questionId: q.id,
@@ -312,8 +317,16 @@ export function aggregateMistakesAndBookmarks(
       difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
       difficultyLevel,
       questionCutoff,
-      cutoffWeight,
+      cutoffWeight: psych.irtDiscrimination,
       sourceRef: deriveSourceRef(q),
+      irtDifficulty: psych.irtDifficulty,
+      irtDiscrimination: psych.irtDiscrimination,
+      guessFloor: psych.guessFloor,
+      trapRisk: psych.trapRisk,
+      expectedTimeSec: psych.expectedTimeSec,
+      strategyTag: q.strategyTag ?? evalRes.strategyTag,
+      expectedAccuracyPct: q.expectedAccuracyPct ?? evalRes.expectedAccuracyPct,
+      expectedSkipPct: q.expectedSkipPct ?? evalRes.expectedSkipPct,
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,
@@ -403,14 +416,18 @@ export function gradeMistakesDrillSession(
     const posMarks = isCds ? CDS_ENGLISH_CORRECT_MARKS : CAPF_CORRECT_MARKS;
     const negPenalty = isCds ? CDS_ENGLISH_NEGATIVE_PENALTY : CAPF_NEGATIVE_PENALTY;
     const difficultyLevel = resolveQuestionDifficultyLevel(q);
+    const psych = deriveQuestionPsychometrics(q);
+    const evalRes = evaluateQuestionCutoff(
+      psych,
+      THETA_BY_MODE.standard,
+      posMarks,
+      negPenalty,
+      1.0
+    );
     const questionCutoff =
       typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
         ? q.questionCutoff
-        : getQuestionCutoff(difficultyLevel, posMarks, negPenalty);
-    const cutoffWeight =
-      typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
-        ? q.cutoffWeight
-        : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+        : evalRes.questionCutoff;
     runningDrillCutoff = Number((runningDrillCutoff + questionCutoff).toFixed(2));
 
     let marksAwarded = CAPF_UNANSWERED_MARKS;
@@ -437,9 +454,17 @@ export function gradeMistakesDrillSession(
       difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
       difficultyLevel,
       questionCutoff,
-      cutoffWeight,
+      cutoffWeight: psych.irtDiscrimination,
       cumulativeCutoff: runningDrillCutoff,
       sourceRef: deriveSourceRef(q),
+      irtDifficulty: psych.irtDifficulty,
+      irtDiscrimination: psych.irtDiscrimination,
+      guessFloor: psych.guessFloor,
+      trapRisk: psych.trapRisk,
+      expectedTimeSec: psych.expectedTimeSec,
+      strategyTag: q.strategyTag ?? evalRes.strategyTag,
+      expectedAccuracyPct: q.expectedAccuracyPct ?? evalRes.expectedAccuracyPct,
+      expectedSkipPct: q.expectedSkipPct ?? evalRes.expectedSkipPct,
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,

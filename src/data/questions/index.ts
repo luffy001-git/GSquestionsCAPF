@@ -16,7 +16,7 @@ import {
   round2,
 } from '../../lib/scoring';
 import {
-  annotateQuestionWithCutoff,
+  annotatePaperQuestionsWithCutoff,
   computeCutoffSummary,
 } from '../../lib/cutoffEngine';
 import { resolveNcertRefForQuestion } from '../../lib/ncertMapping';
@@ -136,13 +136,27 @@ const GEOGRAPHY_QUESTIONS: QuestionRecord[] = compileSubjectQuestionBank({
   endDay: 50,
 });
 
-export const ALL_VERIFIED_QUESTIONS: QuestionRecord[] = shuffleEntireQuestionBank([
+const SHUFFLED_CAPF_QUESTIONS: QuestionRecord[] = shuffleEntireQuestionBank([
   ...MENTAL_ABILITY_QUESTIONS,
   ...GENERAL_SCIENCE_QUESTIONS,
   ...POLITY_ECONOMY_QUESTIONS,
   ...HISTORY_QUESTIONS,
   ...GEOGRAPHY_QUESTIONS,
-]).map(annotateQuestionWithCutoff);
+]);
+
+const GROUPED_BY_DAY = new Map<string, QuestionRecord[]>();
+for (const q of SHUFFLED_CAPF_QUESTIONS) {
+  const key = makeSessionKey(q.subject, q.day);
+  const arr = GROUPED_BY_DAY.get(key) ?? [];
+  arr.push(q);
+  GROUPED_BY_DAY.set(key, arr);
+}
+
+export const ALL_VERIFIED_QUESTIONS: QuestionRecord[] = [];
+for (const list of GROUPED_BY_DAY.values()) {
+  list.sort((a, b) => a.order - b.order);
+  ALL_VERIFIED_QUESTIONS.push(...annotatePaperQuestionsWithCutoff(list));
+}
 
 const QUESTIONS_BY_SUBJECT_DAY = new Map<string, QuestionRecord[]>();
 const QUESTIONS_BY_SUBJECT = new Map<PaperOneSubjectSlug, QuestionRecord[]>();

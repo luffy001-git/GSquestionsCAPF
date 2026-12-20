@@ -156,6 +156,98 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    // Validation Blueprint: AttemptTelemetry (append-only behavioral confidence & section timing)
+    function isValidAttemptTelemetry(data, userId, attemptId) {
+      return data.keys().hasAll([
+          'userId',
+          'attemptId',
+          'perQuestion',
+          'summary',
+          'sessionTiming',
+          'sectionTiming',
+          'serverVerified',
+          'computedAt',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'attemptId',
+          'perQuestion',
+          'summary',
+          'sessionTiming',
+          'sectionTiming',
+          'serverVerified',
+          'computedAt',
+          'createdAt'
+        ])
+        && data.userId is string
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && isValidId(data.userId)
+        && data.attemptId is string
+        && data.attemptId == attemptId
+        && isValidId(data.attemptId)
+        && data.perQuestion is list
+        && data.perQuestion.size() >= 1
+        && data.perQuestion.size() <= 25
+        && data.perQuestion[0] is map
+        && data.summary is map
+        && data.summary.keys().hasAll([
+          'avgConfidence',
+          'rightToWrongSwitches',
+          'dangerousMisconceptions',
+          'luckyGuesses',
+          'timeTrapSinks',
+          'smartSkips'
+        ])
+        && data.summary.keys().hasOnly([
+          'avgConfidence',
+          'rightToWrongSwitches',
+          'dangerousMisconceptions',
+          'luckyGuesses',
+          'timeTrapSinks',
+          'smartSkips'
+        ])
+        && data.summary.avgConfidence is number
+        && data.summary.avgConfidence >= 0
+        && data.summary.avgConfidence <= 100
+        && data.sessionTiming is map
+        && data.sessionTiming.keys().hasAll([
+          'totalActiveSec',
+          'totalAwaySec',
+          'totalIdleSec',
+          'totalElapsedSec',
+          'expectedTotalSec',
+          'paceRatio',
+          'avgActiveSecPerQ',
+          'fastestQuestionSec',
+          'slowestQuestionSec'
+        ])
+        && data.sessionTiming.keys().hasOnly([
+          'totalActiveSec',
+          'totalAwaySec',
+          'totalIdleSec',
+          'totalElapsedSec',
+          'expectedTotalSec',
+          'paceRatio',
+          'avgActiveSecPerQ',
+          'fastestQuestionSec',
+          'slowestQuestionSec'
+        ])
+        && data.sessionTiming.totalActiveSec is number
+        && data.sessionTiming.totalActiveSec >= 0
+        && data.sessionTiming.totalActiveSec <= 180000
+        && data.sectionTiming is list
+        && data.sectionTiming.size() >= 1
+        && data.sectionTiming.size() <= 10
+        && data.sectionTiming[0] is map
+        && data.serverVerified is bool
+        && data.computedAt is string
+        && data.computedAt.size() >= 10
+        && data.computedAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
     // User Profiles (strict PII owner isolation)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -214,6 +306,23 @@ service cloud.firestore {
           && isValidQuizAttempt(incoming(), userId)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // Immutable behavioral telemetry linked 1:1 to a quizAttempt
+      match /attemptTelemetry/{attemptId} {
+        allow get: if isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(attemptId)
+          && isOwner(userId)
+          && isValidAttemptTelemetry(incoming(), userId, attemptId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/users/$(userId)/quizAttempts/$(attemptId));
 
         allow update: if false;
         allow delete: if false;

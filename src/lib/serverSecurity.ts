@@ -53,11 +53,97 @@ export const PracticeTrackParamSchema = z.enum([
   'cds-english',
 ]);
 
+const PointerModeSchema = z.enum(['mouse', 'touch', 'pen', 'unknown']);
+const ConfidenceTierSchema = z.enum(['HIGH', 'MEDIUM', 'LOW', 'SKIPPED']);
+const BehavioralDiagnosisSchema = z.enum([
+  'CONFIDENT_MASTERY',
+  'SOLVED_WITH_EFFORT',
+  'OVERTHINKING_SABOTAGE',
+  'DANGEROUS_MISCONCEPTION',
+  'FRAGILE_LUCKY_GUESS',
+  'BLIND_RUSH_GUESS',
+  'TIME_TRAP_SINK',
+  'SMART_STRATEGIC_SKIP',
+  'UNCERTAIN_WRONG',
+]);
+
+const QuestionTelemetryPayloadSchema = z
+  .object({
+    questionId: z.union([z.string().regex(QUESTION_ID_REGEX), z.number().int().min(0).max(999999)]),
+    pointerMode: PointerModeSchema.optional().default('unknown'),
+    timing: z
+      .object({
+        totalActiveSec: z.number().finite().min(0).max(7200),
+        firstVisitSec: z.number().finite().min(0).max(7200),
+        revisitSec: z.number().finite().min(0).max(7200),
+        visitCount: z.number().int().min(0).max(200),
+        awaySec: z.number().finite().min(0).max(7200),
+        idleSec: z.number().finite().min(0).max(7200),
+        timeToFirstInteractionSec: z.number().finite().min(0).max(7200).nullable(),
+        timeToFirstSelectionSec: z.number().finite().min(0).max(7200).nullable(),
+        commitLatencySec: z.number().finite().min(0).max(7200),
+        paceRatio: z.number().finite().min(0).max(500),
+      })
+      .strict(),
+    behavior: z
+      .object({
+        optionSwitchCount: z.number().int().min(0).max(100),
+        hadPingPongLoop: z.boolean(),
+        clearCount: z.number().int().min(0).max(100),
+        reviewToggleCount: z.number().int().min(0).max(100),
+        hoverOscillations: z.number().int().min(0).max(200),
+        postSelectionHoverCount: z.number().int().min(0).max(200),
+        stemRevisitCount: z.number().int().min(0).max(200),
+        wasSubReadingTimeRush: z.boolean(),
+        firstSelectedOption: z.enum(['A', 'B', 'C', 'D']).nullable(),
+        finalSelectedOption: z.enum(['A', 'B', 'C', 'D']).nullable(),
+      })
+      .strict(),
+    confidence: z
+      .object({
+        score: z.number().finite().min(0).max(100),
+        tier: ConfidenceTierSchema,
+        breakdown: z
+          .object({
+            stability: z.number().finite().min(0).max(100),
+            pace: z.number().finite().min(0).max(100),
+            exploration: z.number().finite().min(0).max(100),
+            commitment: z.number().finite().min(0).max(100),
+          })
+          .strict(),
+      })
+      .strict(),
+    diagnosis: BehavioralDiagnosisSchema.optional(),
+  })
+  .strict();
+
+function createTelemetryReportSchema(maxQuestions: number) {
+  return z
+    .object({
+      perQuestion: z.array(QuestionTelemetryPayloadSchema).max(maxQuestions),
+      summary: z
+        .object({
+          avgConfidence: z.number().finite().min(0).max(100),
+          rightToWrongSwitches: z.number().int().min(0).max(maxQuestions),
+          dangerousMisconceptions: z.number().int().min(0).max(maxQuestions),
+          luckyGuesses: z.number().int().min(0).max(maxQuestions),
+          timeTrapSinks: z.number().int().min(0).max(maxQuestions),
+          smartSkips: z.number().int().min(0).max(maxQuestions),
+        })
+        .strict(),
+    })
+    .passthrough();
+}
+
+export const TelemetryReportPayloadSchema = createTelemetryReportSchema(25);
+export const DrillTelemetryReportPayloadSchema = createTelemetryReportSchema(200);
+
 export const GradePayloadSchema = z
   .object({
     day: z.number().int().min(1).max(50),
     subject: SubjectSlugParamSchema.optional(),
     answers: createAnswersMapSchema(25),
+    telemetry: TelemetryReportPayloadSchema.optional(),
   })
   .strict();
 
@@ -65,6 +151,7 @@ export const CdsGradePayloadSchema = z
   .object({
     day: z.number().int().min(1).max(50),
     answers: createAnswersMapSchema(25),
+    telemetry: TelemetryReportPayloadSchema.optional(),
   })
   .strict();
 
@@ -80,6 +167,17 @@ export const SubjectPracticeGradePayloadSchema = z
     subject: SubjectSlugParamSchema,
     questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).min(1).max(25),
     answers: createAnswersMapSchema(25),
+    telemetry: TelemetryReportPayloadSchema.optional(),
+  })
+  .strict();
+
+export const TelemetryAnalyzePayloadSchema = z
+  .object({
+    practiceSubject: PracticeTrackParamSchema.optional(),
+    day: z.number().int().min(0).max(50).optional(),
+    questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).max(200).optional(),
+    answers: createAnswersMapSchema(200),
+    telemetry: DrillTelemetryReportPayloadSchema,
   })
   .strict();
 
@@ -128,6 +226,7 @@ export const MistakesDrillGradePayloadSchema = z
   .object({
     questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).min(1).max(200),
     answers: createAnswersMapSchema(200),
+    telemetry: DrillTelemetryReportPayloadSchema.optional(),
   })
   .strict();
 
@@ -331,7 +430,8 @@ export function createSecurityHeadersMiddleware(isProd = false) {
       req.path.startsWith('/api/cds') ||
       req.path.startsWith('/api/practice') ||
       req.path.startsWith('/api/mistakes') ||
-      req.path.startsWith('/api/progress')
+      req.path.startsWith('/api/progress') ||
+      req.path.startsWith('/api/telemetry')
     ) {
       res.setHeader('Cache-Control', 'no-store');
     }

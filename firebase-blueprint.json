@@ -142,6 +142,63 @@
         "submittedAt",
         "createdAt"
       ]
+    },
+    "AttemptTelemetry": {
+      "title": "AttemptTelemetry",
+      "description": "Immutable server-verified behavioral confidence and section timing report linked 1:1 to a QuizAttempt.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "perQuestion": {
+          "type": "array",
+          "description": "Per-question timing, behavioral dynamics, confidence score, and diagnosis (max 25 items)."
+        },
+        "summary": {
+          "type": "object",
+          "description": "Aggregated confidence average and behavioral pattern counts."
+        },
+        "sessionTiming": {
+          "type": "object",
+          "description": "Total active, away, idle, elapsed, expected time, pace ratio, and fastest/slowest question timings."
+        },
+        "sectionTiming": {
+          "type": "array",
+          "description": "Per-subject/section active time, average per question, expected time, pace ratio, and confidence."
+        },
+        "serverVerified": {
+          "type": "boolean"
+        },
+        "computedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "attemptId",
+        "perQuestion",
+        "summary",
+        "sessionTiming",
+        "sectionTiming",
+        "serverVerified",
+        "computedAt",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -156,6 +213,10 @@
     "/users/{userId}/quizAttempts/{attemptId}": {
       "schema": { "$ref": "#/entities/QuizAttempt" },
       "description": "Append-only historical quiz attempts preserving original results across retakes."
+    },
+    "/users/{userId}/attemptTelemetry/{attemptId}": {
+      "schema": { "$ref": "#/entities/AttemptTelemetry" },
+      "description": "Append-only server-verified confidence meter and section timing analytics linked 1:1 to quizAttempts."
     }
   }
 }

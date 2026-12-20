@@ -273,6 +273,7 @@ interface QuestionStemRendererProps {
   s6?: string;
   compact?: boolean;
   gardenIsLight?: boolean;
+  onPointerEnter?: React.PointerEventHandler<HTMLElement>;
 }
 
 export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
@@ -284,6 +285,7 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
   s6,
   compact = false,
   gardenIsLight = true,
+  onPointerEnter,
 }) => {
   const textSizeClass = compact
     ? 'text-sm sm:text-[15px] leading-relaxed'
@@ -297,7 +299,7 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
     if (parsed) {
       const rowCount = Math.max(parsed.leftItems.length, parsed.rightItems.length);
       return (
-        <div className="space-y-3.5">
+        <div className="space-y-3.5" onPointerEnter={onPointerEnter}>
           <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
             {orderNumber !== undefined && (
               <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
@@ -404,7 +406,7 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
     }
 
     return (
-      <div className="space-y-3.5">
+      <div className="space-y-3.5" onPointerEnter={onPointerEnter}>
         <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
           {orderNumber !== undefined && (
             <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
@@ -462,7 +464,7 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
 
     if (lines.length >= 2) {
       return (
-        <div className="space-y-2.5">
+        <div className="space-y-2.5" onPointerEnter={onPointerEnter}>
           <p className={`text-xs font-medium ${orderColor}`}>
             {orderNumber !== undefined && (
               <span className={`font-mono font-semibold ${stemTextColor} mr-1.5 tabular-nums`}>
@@ -479,7 +481,10 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
     }
 
     return (
-      <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
+      <p
+        className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}
+        onPointerEnter={onPointerEnter}
+      >
         {orderNumber !== undefined && (
           <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
         )}
@@ -492,7 +497,10 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
   const lines = stem.split('\n');
   if (lines.length > 1) {
     return (
-      <div className={`font-sans font-medium ${stemTextColor} space-y-2 ${textSizeClass}`}>
+      <div
+        className={`font-sans font-medium ${stemTextColor} space-y-2 ${textSizeClass}`}
+        onPointerEnter={onPointerEnter}
+      >
         {lines.map((line, idx) => (
           <p key={idx}>
             {idx === 0 && orderNumber !== undefined && (
@@ -506,7 +514,10 @@ export const QuestionStemRenderer: React.FC<QuestionStemRendererProps> = ({
   }
 
   return (
-    <p className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}>
+    <p
+      className={`font-sans font-medium ${stemTextColor} ${textSizeClass}`}
+      onPointerEnter={onPointerEnter}
+    >
       {orderNumber !== undefined && (
         <span className={`font-mono ${orderColor} mr-2 tabular-nums`}>{orderNumber}.</span>
       )}

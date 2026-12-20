@@ -21,6 +21,7 @@ import type {
   PracticeTrackSlug,
   StoredQuizAttempt,
 } from '../types/quiz';
+import type { PaperTelemetryReport } from './behavioralTelemetry';
 
 const LOCAL_STORAGE_KEY = 'capf_gs50_study_state_v1';
 const knownDraftPaths = new Set<string>();
@@ -171,6 +172,9 @@ export function loadLocalStudyData(): LocalStudyPayload {
             typeof att.submittedAt === 'string'
               ? att.submittedAt.slice(0, 40)
               : new Date().toISOString(),
+          ...(sanitizePaperTelemetry(att.telemetry)
+            ? { telemetry: sanitizePaperTelemetry(att.telemetry) }
+            : {}),
         });
       }
     }
@@ -207,6 +211,89 @@ function sanitizeAnswersMap(
     }
   }
   return clean;
+}
+
+function sanitizePaperTelemetry(raw: unknown): PaperTelemetryReport | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const candidate = raw as Partial<PaperTelemetryReport>;
+  if (!Array.isArray(candidate.perQuestion) || !candidate.summary) return undefined;
+  if (typeof candidate.summary !== 'object' || Array.isArray(candidate.summary)) return undefined;
+  const perQuestion = candidate.perQuestion.slice(0, 25).filter(
+    (item): item is PaperTelemetryReport['perQuestion'][number] =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          (typeof item.questionId === 'string' || typeof item.questionId === 'number') &&
+          item.timing &&
+          typeof item.timing === 'object' &&
+          item.behavior &&
+          typeof item.behavior === 'object' &&
+          item.confidence &&
+          typeof item.confidence === 'object'
+      )
+  );
+  if (perQuestion.length === 0) return undefined;
+  const s = candidate.summary;
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+  let sessionTiming: PaperTelemetryReport['sessionTiming'];
+  if (
+    candidate.sessionTiming &&
+    typeof candidate.sessionTiming === 'object' &&
+    !Array.isArray(candidate.sessionTiming)
+  ) {
+    const st = candidate.sessionTiming;
+    sessionTiming = {
+      totalActiveSec: num(st.totalActiveSec),
+      totalAwaySec: num(st.totalAwaySec),
+      totalIdleSec: num(st.totalIdleSec),
+      totalElapsedSec: num(st.totalElapsedSec),
+      expectedTotalSec: num(st.expectedTotalSec),
+      paceRatio: num(st.paceRatio),
+      avgActiveSecPerQ: num(st.avgActiveSecPerQ),
+      fastestQuestionSec:
+        typeof st.fastestQuestionSec === 'number' && Number.isFinite(st.fastestQuestionSec)
+          ? st.fastestQuestionSec
+          : null,
+      slowestQuestionSec:
+        typeof st.slowestQuestionSec === 'number' && Number.isFinite(st.slowestQuestionSec)
+          ? st.slowestQuestionSec
+          : null,
+    };
+  }
+
+  let sectionTiming: PaperTelemetryReport['sectionTiming'];
+  if (Array.isArray(candidate.sectionTiming)) {
+    const validSections = candidate.sectionTiming
+      .slice(0, 10)
+      .filter(
+        (sec): sec is NonNullable<PaperTelemetryReport['sectionTiming']>[number] =>
+          Boolean(sec && typeof sec === 'object' && typeof sec.subject === 'string')
+      );
+    if (validSections.length > 0) {
+      sectionTiming = validSections;
+    }
+  }
+
+  return {
+    perQuestion,
+    summary: {
+      avgConfidence: num(s.avgConfidence),
+      rightToWrongSwitches: num(s.rightToWrongSwitches),
+      dangerousMisconceptions: num(s.dangerousMisconceptions),
+      luckyGuesses: num(s.luckyGuesses),
+      timeTrapSinks: num(s.timeTrapSinks),
+      smartSkips: num(s.smartSkips),
+    },
+    ...(sessionTiming ? { sessionTiming } : {}),
+    ...(sectionTiming ? { sectionTiming } : {}),
+    ...(typeof candidate.serverVerified === 'boolean'
+      ? { serverVerified: candidate.serverVerified }
+      : {}),
+    ...(typeof candidate.computedAt === 'string'
+      ? { computedAt: candidate.computedAt.slice(0, 40) }
+      : {}),
+  };
 }
 
 export async function ensureFirestoreUserProfile(user: User): Promise<void> {
@@ -353,6 +440,7 @@ export function buildStoredAttemptRecord(
     subjectBreakdown: graded.subjectBreakdown.slice(0, 10),
     topicBreakdown: graded.topicBreakdown.slice(0, 25),
     submittedAt: graded.gradedAt.slice(0, 40),
+    ...(graded.telemetry ? { telemetry: graded.telemetry } : {}),
   };
 }
 
@@ -388,6 +476,90 @@ export async function persistQuizAttemptToFirestore(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function persistAttemptTelemetryToFirestore(
+  uid: string,
+  attemptId: string,
+  telemetry: PaperTelemetryReport
+): Promise<void> {
+  if (!telemetry.sessionTiming || !telemetry.sectionTiming || telemetry.sectionTiming.length === 0) {
+    return;
+  }
+  if (telemetry.perQuestion.length === 0 || telemetry.perQuestion.length > 25) {
+    return;
+  }
+
+  const safeId = attemptId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${uid}/attemptTelemetry/${safeId}`;
+  const ref = doc(db, 'users', uid, 'attemptTelemetry', safeId);
+
+  const cleanPerQuestion = telemetry.perQuestion.map((q) => {
+    const base = {
+      questionId: q.questionId,
+      pointerMode: q.pointerMode,
+      timing: q.timing,
+      behavior: q.behavior,
+      confidence: q.confidence,
+      ...(q.diagnosis ? { diagnosis: q.diagnosis } : {}),
+    };
+    return base;
+  });
+
+  try {
+    await setDoc(ref, {
+      userId: uid,
+      attemptId: safeId,
+      perQuestion: cleanPerQuestion,
+      summary: {
+        avgConfidence: telemetry.summary.avgConfidence,
+        rightToWrongSwitches: telemetry.summary.rightToWrongSwitches,
+        dangerousMisconceptions: telemetry.summary.dangerousMisconceptions,
+        luckyGuesses: telemetry.summary.luckyGuesses,
+        timeTrapSinks: telemetry.summary.timeTrapSinks,
+        smartSkips: telemetry.summary.smartSkips,
+      },
+      sessionTiming: {
+        totalActiveSec: telemetry.sessionTiming.totalActiveSec,
+        totalAwaySec: telemetry.sessionTiming.totalAwaySec,
+        totalIdleSec: telemetry.sessionTiming.totalIdleSec,
+        totalElapsedSec: telemetry.sessionTiming.totalElapsedSec,
+        expectedTotalSec: telemetry.sessionTiming.expectedTotalSec,
+        paceRatio: telemetry.sessionTiming.paceRatio,
+        avgActiveSecPerQ: telemetry.sessionTiming.avgActiveSecPerQ,
+        fastestQuestionSec: telemetry.sessionTiming.fastestQuestionSec,
+        slowestQuestionSec: telemetry.sessionTiming.slowestQuestionSec,
+      },
+      sectionTiming: telemetry.sectionTiming.slice(0, 10),
+      serverVerified: Boolean(telemetry.serverVerified),
+      computedAt: (telemetry.computedAt || new Date().toISOString()).slice(0, 40),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchAttemptTelemetryFromFirestore(
+  uid: string,
+  attemptId: string
+): Promise<PaperTelemetryReport | undefined> {
+  const safeId = attemptId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `users/${uid}/attemptTelemetry/${safeId}`;
+  const ref = doc(db, 'users', uid, 'attemptTelemetry', safeId);
+
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return undefined;
+    return sanitizePaperTelemetry(snap.data());
+  } catch (error) {
+    console.warn(
+      'Unable to fetch attempt telemetry:',
+      path,
+      error instanceof Error ? error.message : 'Unknown error'
+    );
+    return undefined;
   }
 }
 

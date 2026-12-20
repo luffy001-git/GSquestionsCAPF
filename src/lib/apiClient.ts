@@ -14,6 +14,12 @@ import {
   type GardenSpeciesId,
   type GardenThemeId,
 } from './asciiGarden';
+import {
+  attachTelemetryToGradedResult,
+  attachTelemetryToMistakesDrillResult,
+  computeAuthoritativePaperTelemetry,
+  type PaperTelemetryReport,
+} from './behavioralTelemetry';
 import { getSubjectMeta, type PaperOneSubjectConfig } from '../data/subjects';
 import type {
   BankSummaryResponse,
@@ -203,17 +209,21 @@ export async function gradeSubjectPracticeQuiz(
   subject: PaperOneSubjectSlug,
   questionIds: string[],
   answers: Record<string, OptionKey | null>,
-  authToken?: string
+  authToken?: string,
+  telemetry?: PaperTelemetryReport
 ): Promise<GradedQuizResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+  const body: Record<string, unknown> = { subject, questionIds, answers };
+  if (telemetry) body.telemetry = telemetry;
 
   const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>(
     '/api/practice/subject/grade',
     {
       method: 'POST',
       headers,
-      body: JSON.stringify({ subject, questionIds, answers }),
+      body: JSON.stringify(body),
     }
   );
   if (remote.ok) {
@@ -234,29 +244,40 @@ export async function gradeSubjectPracticeQuiz(
     throw new Error('No verified questions found for this subject practice session.');
   }
   const meta = getSubjectMeta(subject);
-  return gradeSession(matched, answers, new Date().toISOString(), {
+  const nowIso = new Date().toISOString();
+  const base = gradeSession(matched, answers, nowIso, {
     dayOverride: 0,
     practiceSubject: subject,
     sessionLabel: `${meta.name} Practice`,
   });
+  return telemetry
+    ? attachTelemetryToGradedResult(
+        base,
+        computeAuthoritativePaperTelemetry(matched, telemetry, answers, nowIso)
+      )
+    : base;
 }
 
 export async function gradeDayQuiz(
   day: number,
   answers: Record<string, OptionKey | null>,
   authToken?: string,
-  subject: PracticeTrackSlug = 'general-science'
+  subject: PracticeTrackSlug = 'general-science',
+  telemetry?: PaperTelemetryReport
 ): Promise<GradedQuizResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
   const isCds = subject === 'cds-english';
+  const payload: Record<string, unknown> = isCds ? { day, answers } : { day, subject, answers };
+  if (telemetry) payload.telemetry = telemetry;
+
   const remote = await fetchJsonIfAvailable<{ result: GradedQuizResult }>(
     isCds ? '/api/cds/english/grade' : '/api/quiz/grade',
     {
       method: 'POST',
       headers,
-      body: JSON.stringify(isCds ? { day, answers } : { day, subject, answers }),
+      body: JSON.stringify(payload),
     }
   );
   if (remote.ok) {
@@ -267,18 +288,25 @@ export async function gradeDayQuiz(
     throw new Error(remote.error || 'Server grading failed.');
   }
 
+  const nowIso = new Date().toISOString();
   if (isCds) {
     const cds = await import('../data/cds/cdsEnglishBank');
     const questions = cds.getCdsEnglishQuestionsForDay(day);
     if (questions.length === 0) {
       throw new Error(`CDS English Day ${day} is unavailable and cannot be graded yet.`);
     }
-    return gradeSession(questions, answers, new Date().toISOString(), {
+    const base = gradeSession(questions, answers, nowIso, {
       dayOverride: day,
       examId: 'cds',
       practiceSubject: 'cds-english',
       sessionLabel: `CDS English · Day ${String(day).padStart(2, '0')}`,
     });
+    return telemetry
+      ? attachTelemetryToGradedResult(
+          base,
+          computeAuthoritativePaperTelemetry(questions, telemetry, answers, nowIso)
+        )
+      : base;
   }
 
   const bank = await import('../data/questions');
@@ -287,11 +315,17 @@ export async function gradeDayQuiz(
     throw new Error(`Day ${day} is unavailable and cannot be graded yet.`);
   }
   const meta = getSubjectMeta(subject);
-  return gradeSession(questions, answers, new Date().toISOString(), {
+  const base = gradeSession(questions, answers, nowIso, {
     dayOverride: day,
     practiceSubject: subject,
     sessionLabel: `${meta.shortName} · Day ${String(day).padStart(2, '0')}`,
   });
+  return telemetry
+    ? attachTelemetryToGradedResult(
+        base,
+        computeAuthoritativePaperTelemetry(questions, telemetry, answers, nowIso)
+      )
+    : base;
 }
 
 export async function reviewHistoricalDayQuiz(
@@ -507,17 +541,21 @@ export async function resolveMistakesAndBookmarks(
 export async function gradeMistakesDrill(
   questionIds: string[],
   answers: Record<string, OptionKey | null>,
-  authToken?: string
+  authToken?: string,
+  telemetry?: PaperTelemetryReport
 ): Promise<MistakesDrillResult> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+  const body: Record<string, unknown> = { questionIds, answers };
+  if (telemetry) body.telemetry = telemetry;
 
   const remote = await fetchJsonIfAvailable<{ result: MistakesDrillResult }>(
     '/api/mistakes/drill-grade',
     {
       method: 'POST',
       headers,
-      body: JSON.stringify({ questionIds, answers }),
+      body: JSON.stringify(body),
     }
   );
   if (remote.ok) {
@@ -546,7 +584,77 @@ export async function gradeMistakesDrill(
   if (matched.length === 0) {
     throw new Error('No verified questions found for this mistakes drill.');
   }
-  return gradeMistakesDrillSession(matched, answers);
+  const base = gradeMistakesDrillSession(matched, answers);
+  return telemetry
+    ? attachTelemetryToMistakesDrillResult(
+        base,
+        computeAuthoritativePaperTelemetry(matched, telemetry, answers, new Date().toISOString())
+      )
+    : base;
+}
+
+export async function analyzeTelemetry(params: {
+  practiceSubject?: PracticeTrackSlug;
+  day?: number;
+  questionIds?: string[];
+  answers: Record<string, OptionKey | null>;
+  telemetry: PaperTelemetryReport;
+  authToken?: string;
+}): Promise<PaperTelemetryReport> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.authToken) headers.Authorization = `Bearer ${params.authToken}`;
+
+  const payload: Record<string, unknown> = {
+    answers: params.answers,
+    telemetry: params.telemetry,
+  };
+  if (params.practiceSubject) payload.practiceSubject = params.practiceSubject;
+  if (typeof params.day === 'number') payload.day = params.day;
+  if (params.questionIds && params.questionIds.length > 0) {
+    payload.questionIds = params.questionIds;
+  }
+
+  const remote = await fetchJsonIfAvailable<{ telemetry: PaperTelemetryReport }>(
+    '/api/telemetry/analyze',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    }
+  );
+  if (remote.ok) {
+    if (!remote.data.telemetry) {
+      throw new Error('Telemetry analysis returned an empty result.');
+    }
+    return remote.data.telemetry;
+  }
+  if (!remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to verify telemetry analysis.');
+  }
+
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  const combined = [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS];
+  let matched: QuestionRecord[] = [];
+  if (params.questionIds && params.questionIds.length > 0) {
+    const qMap = new Map(combined.map((q) => [q.id, q]));
+    matched = params.questionIds
+      .map((id) => qMap.get(id))
+      .filter((q): q is QuestionRecord => Boolean(q));
+  } else if (typeof params.day === 'number' && params.day >= 1 && params.day <= 50) {
+    matched =
+      params.practiceSubject === 'cds-english'
+        ? cds.getCdsEnglishQuestionsForDay(params.day)
+        : bank.getQuestionsForSubjectDay(params.practiceSubject ?? 'general-science', params.day);
+  }
+  return computeAuthoritativePaperTelemetry(
+    matched,
+    params.telemetry,
+    params.answers,
+    new Date().toISOString()
+  );
 }
 
 export async function fetchNcertWeakChapters(

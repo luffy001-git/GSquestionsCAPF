@@ -21,6 +21,7 @@ import {
   formatCdsFormatLabel,
   formatQuestionMetadataLine,
 } from './QuestionStemRenderer';
+import { QuestionTelemetryStrip, TelemetryInsightsPanel } from './TelemetryInsightsPanel';
 
 interface QuizReviewViewProps {
   result: GradedQuizResult;
@@ -123,23 +124,52 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
               {dayTitle}
             </h1>
-            <p className="text-xs text-[#5E5952]">{result.markingScheme.label}</p>
-            {typeof result.finalCutoff === 'number' && (
-              <p className="font-mono text-xs tabular-nums text-[#3F3A34]">
-                Dynamic Cutoff: {result.finalCutoff.toFixed(2)} / {result.maxScore}
-                {typeof result.cutoffPercent === 'number' ? ` (${result.cutoffPercent}%)` : ''}
-                {' · '}
-                <span
-                  className={
-                    result.score >= result.finalCutoff
-                      ? 'font-semibold text-[#254D34]'
-                      : 'font-semibold text-[#864427]'
-                  }
+            {typeof result.finalCutoff === 'number' && (() => {
+              const cleared = result.score >= result.finalCutoff;
+              return (
+                <div
+                  className={`mt-3 inline-flex flex-wrap items-center gap-3 rounded-xl border px-4 py-2.5 ${
+                    cleared
+                      ? 'bg-[#ECFDF5] border-[#10B981]/60 text-[#065F46] shadow-[0_2px_10px_rgba(16,185,129,0.12)]'
+                      : 'bg-[#FFFBEB] border-[#F59E0B]/70 text-[#78350F] shadow-[0_2px_10px_rgba(217,119,6,0.12)]'
+                  }`}
                 >
-                  {result.score >= result.finalCutoff ? 'Above Cutoff' : 'Below Cutoff'}
-                </span>
-              </p>
-            )}
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        cleared ? 'bg-[#10B981]' : 'bg-[#D97706]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>Dynamic Cutoff</span>
+                  </span>
+                  <span className="font-mono text-lg sm:text-xl font-bold tabular-nums leading-none">
+                    {result.finalCutoff.toFixed(2)}
+                    <span className="text-xs font-medium opacity-75"> / {result.maxScore}</span>
+                  </span>
+                  {typeof result.cutoffPercent === 'number' && (
+                    <span
+                      className={`rounded-md px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${
+                        cleared
+                          ? 'bg-[#10B981]/18 text-[#065F46]'
+                          : 'bg-[#F59E0B]/20 text-[#92400E]'
+                      }`}
+                    >
+                      {result.cutoffPercent}%
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-md px-2.5 py-0.5 text-xs font-bold ${
+                      cleared
+                        ? 'bg-[#065F46] text-white'
+                        : 'bg-[#92400E] text-white'
+                    }`}
+                  >
+                    {cleared ? 'Above Cutoff' : 'Below Cutoff'}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
           <div className="flex flex-wrap md:justify-end gap-5 sm:gap-6">
@@ -209,9 +239,9 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
         {allDayAttempts.length > 1 && (
           <div className="pt-4 border-t border-[#E6E2DA] space-y-2.5">
             <p className="text-xs font-medium text-[#5E5952]">
-              Historical Attempts Preserved for{' '}
+              Previous Attempts ·{' '}
               {result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} ` : ''}
-              Day {result.day} (original results are never overwritten)
+              Day {result.day}
             </p>
             <div className="flex flex-wrap gap-2">
               {allDayAttempts.map((att) => (
@@ -311,6 +341,17 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
         </div>
       </section>
 
+      {/* Confidence Meter & Time Taken by Section */}
+      <TelemetryInsightsPanel
+        telemetry={result.telemetry}
+        reviews={result.reviews}
+        sectionLabel={
+          result.day === 0
+            ? `${result.practiceSubject ? getSubjectMeta(result.practiceSubject).shortName : 'Practice'}`
+            : `${result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} · ` : ''}Day ${String(result.day).padStart(2, '0')}`
+        }
+      />
+
       {/* Filter Controls for Detailed Explanations */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h2 className="font-display text-2xl font-semibold text-[#23211E]">
@@ -397,16 +438,30 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
                       totalCutoff={result.finalCutoff}
                       cutoffPercent={result.cutoffPercent}
                     />
-                    <span>
-                      {metaLabel ? `${metaLabel} · ` : ''}
-                      {item.examCycle
+                    {(() => {
+                      const hasSpecificSource =
+                        Boolean(item.examCycle) ||
+                        item.sourceClassification === 'Exact PYQ' ||
+                        item.sourceClassification === 'PYQ-based variation' ||
+                        Boolean(item.pyqYear ?? item.sourceYear);
+                      const sourceText = item.examCycle
                         ? item.examCycle
-                        : `${item.sourceClassification}${
-                            item.pyqYear ?? item.sourceYear
-                              ? ` (${item.pyqYear ?? item.sourceYear})`
-                              : ''
-                          }`}
-                    </span>
+                        : hasSpecificSource
+                          ? `${item.sourceClassification}${
+                              item.pyqYear ?? item.sourceYear
+                                ? ` (${item.pyqYear ?? item.sourceYear})`
+                                : ''
+                            }`
+                          : '';
+                      if (!metaLabel && !sourceText) return null;
+                      return (
+                        <span>
+                          {metaLabel}
+                          {metaLabel && sourceText ? ' · ' : ''}
+                          {sourceText}
+                        </span>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
@@ -451,6 +506,12 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
                     )}
                   </div>
                 </div>
+
+                {/* Per-Question Confidence Meter, Time Taken & Diagnosis */}
+                <QuestionTelemetryStrip
+                  telemetry={item.telemetry}
+                  expectedTimeSec={item.expectedTimeSec}
+                />
 
                 {/* Collapsible Reading Passage Reference for Cloze & RC */}
                 {item.passageText && (
@@ -549,10 +610,6 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
                     {!isCdsEnglish && item.ncertRef && <NcertRefBadge ncertRef={item.ncertRef} />}
                   </div>
                   <p className="text-sm text-[#3F3B36] leading-relaxed">{item.explanation}</p>
-                  <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
-                    <span className="font-medium text-[#23211E]">Source &amp; Verification:</span>{' '}
-                    {item.sourceReference} · {item.referenceText} · Status: {item.verificationStatus}
-                  </p>
                 </div>
               </article>
             );

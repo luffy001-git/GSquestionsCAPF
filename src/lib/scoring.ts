@@ -25,11 +25,12 @@ import {
 } from '../data/subjects';
 import { resolveNcertRefForQuestion } from './ncertMapping';
 import {
-  DIFFICULTY_CUTOFF_PARAMS,
+  THETA_BY_MODE,
   computeCutoffSummary,
-  computeQuestionCutoff,
   computeTestCutoffs,
+  deriveQuestionPsychometrics,
   deriveSourceRef,
+  evaluateQuestionCutoff,
   getMarkingForQuestion,
   resolveQuestionDifficultyLevel,
 } from './cutoffEngine';
@@ -84,14 +85,22 @@ export function expectedDifficultyForOrder(order: number): DifficultyLevel {
 export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
   const difficultyLevel = resolveQuestionDifficultyLevel(q);
   const { positiveMarks, negativePenalty } = getMarkingForQuestion(q);
+  const psych = deriveQuestionPsychometrics(q);
+  const evalRes = evaluateQuestionCutoff(
+    psych,
+    THETA_BY_MODE.standard,
+    positiveMarks,
+    negativePenalty,
+    1.0
+  );
   const questionCutoff =
     typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
       ? q.questionCutoff
-      : computeQuestionCutoff(difficultyLevel, positiveMarks, negativePenalty);
+      : evalRes.questionCutoff;
   const cutoffWeight =
     typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
       ? q.cutoffWeight
-      : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+      : psych.irtDiscrimination;
 
   return {
     id: q.id,
@@ -107,6 +116,14 @@ export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
     questionCutoff,
     cutoffWeight,
     sourceRef: deriveSourceRef(q),
+    irtDifficulty: psych.irtDifficulty,
+    irtDiscrimination: psych.irtDiscrimination,
+    guessFloor: psych.guessFloor,
+    trapRisk: psych.trapRisk,
+    expectedTimeSec: psych.expectedTimeSec,
+    strategyTag: q.strategyTag ?? evalRes.strategyTag,
+    expectedAccuracyPct: q.expectedAccuracyPct ?? evalRes.expectedAccuracyPct,
+    expectedSkipPct: q.expectedSkipPct ?? evalRes.expectedSkipPct,
     sourceClassification: q.sourceClassification,
     sourceYear: q.sourceYear,
     pyqYear: q.pyqYear ?? q.sourceYear,
@@ -228,14 +245,10 @@ export function gradeSession(
     }
 
     const difficultyLevel = resolveQuestionDifficultyLevel(q);
-    const questionCutoff =
-      typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
-        ? q.questionCutoff
-        : computeQuestionCutoff(difficultyLevel, correctMarks, negativePenalty);
-    const cutoffWeight =
-      typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
-        ? q.cutoffWeight
-        : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+    const psych = deriveQuestionPsychometrics(q);
+    const perQCutoff = testCutoffs.perQuestion[idx];
+    const questionCutoff = perQCutoff?.questionCutoff ?? q.questionCutoff ?? 0;
+    const cutoffWeight = psych.irtDiscrimination;
 
     return {
       questionId: q.id,
@@ -249,8 +262,16 @@ export function gradeSession(
       difficultyLevel,
       questionCutoff,
       cutoffWeight,
-      cumulativeCutoff: testCutoffs.perQuestion[idx]?.cumulativeCutoffAtThisQuestion,
+      cumulativeCutoff: perQCutoff?.cumulativeCutoffAtThisQuestion,
       sourceRef: deriveSourceRef(q),
+      irtDifficulty: psych.irtDifficulty,
+      irtDiscrimination: psych.irtDiscrimination,
+      guessFloor: psych.guessFloor,
+      trapRisk: psych.trapRisk,
+      expectedTimeSec: psych.expectedTimeSec,
+      strategyTag: perQCutoff?.strategyTag ?? q.strategyTag,
+      expectedAccuracyPct: perQCutoff?.expectedAccuracyPct ?? q.expectedAccuracyPct,
+      expectedSkipPct: perQCutoff?.expectedSkipPct ?? q.expectedSkipPct,
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,
@@ -324,6 +345,7 @@ export function gradeSession(
     liveCutoff: cutoffSummary.liveCutoff,
     finalCutoff: cutoffSummary.finalCutoff,
     cutoffPercent: testCutoffs.cutoffPercent,
+    cutoffTiers: testCutoffs.tiers,
     cutoffSummary,
     ...(projectedPaperScore !== undefined
       ? { projectedPaperScore, projectedMaxScore: CDS_ENGLISH_PAPER_MAX_MARKS }

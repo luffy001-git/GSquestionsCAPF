@@ -85,14 +85,24 @@ export const CutoffBadge: React.FC<CutoffBadgeProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums whitespace-nowrap ${
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
         gardenIsLight
-          ? 'bg-[#F3F1EC]/90 border-[#D8D3C8] text-[#3F3A34]'
-          : 'bg-white/[0.08] border-white/18 text-[#EAE2E4]'
+          ? 'bg-[#FFFBEB] border-[#F59E0B]/70 text-[#92400E] shadow-[0_1px_6px_rgba(217,119,6,0.14)]'
+          : 'bg-[#F59E0B]/18 border-[#FBBF24]/55 text-[#FDE68A] shadow-[0_0_14px_rgba(245,158,11,0.18)]'
       }`}
       title={tooltipParts.join(' · ')}
     >
-      {difficultyLevel ? <span className="opacity-75">L{difficultyLevel}</span> : null}
+      <span
+        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+          gardenIsLight ? 'bg-[#D97706]' : 'bg-[#FBBF24]'
+        }`}
+        aria-hidden="true"
+      />
+      {difficultyLevel ? (
+        <span className={gardenIsLight ? 'text-[#B45309]' : 'text-[#FCD34D]'}>
+          L{difficultyLevel}
+        </span>
+      ) : null}
       <span>Cutoff +{questionCutoff.toFixed(2)}</span>
     </span>
   );

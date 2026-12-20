@@ -395,10 +395,7 @@ export const CapfPaperTwoView: React.FC<CapfPaperTwoViewProps> = ({
                     <p className={`text-[15px] leading-relaxed ${headingText}`}>{item.prompt}</p>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-                    <p className={`text-[12.5px] ${subtleText}`}>
-                      Write your rewritten sentence on paper, then check the official model key.
-                    </p>
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"

@@ -27,6 +27,12 @@ import {
 import { groupWeakAreasByNcertChapter } from './src/lib/ncertMapping';
 import { buildDailyGardenPreset } from './src/lib/asciiGarden';
 import {
+  attachTelemetryToGradedResult,
+  attachTelemetryToMistakesDrillResult,
+  computeAuthoritativePaperTelemetry,
+  type PaperTelemetryReport,
+} from './src/lib/behavioralTelemetry';
+import {
   AuditLogQuerySchema,
   CdsGradePayloadSchema,
   CdsReviewPayloadSchema,
@@ -40,6 +46,7 @@ import {
   SlidingWindowRateLimiter,
   SubjectPracticeGradePayloadSchema,
   SubjectSlugParamSchema,
+  TelemetryAnalyzePayloadSchema,
   createBasicBotProtectionMiddleware,
   createCorsMiddleware,
   createRateLimitMiddleware,
@@ -141,7 +148,12 @@ async function createServer() {
   app.use('/api', createRateLimitMiddleware(readRateLimiter, 'api-read'));
   app.use('/api', requireJsonContentType);
   app.use('/api/mistakes/resolve', express.json({ limit: '128kb', strict: true }));
+  app.use('/api/mistakes/drill-grade', express.json({ limit: '128kb', strict: true }));
   app.use('/api/progress/ncert-weak-chapters', express.json({ limit: '128kb', strict: true }));
+  app.use('/api/telemetry/analyze', express.json({ limit: '128kb', strict: true }));
+  app.use('/api/quiz/grade', express.json({ limit: '64kb', strict: true }));
+  app.use('/api/cds/english/grade', express.json({ limit: '64kb', strict: true }));
+  app.use('/api/practice/subject/grade', express.json({ limit: '64kb', strict: true }));
   app.use('/api', express.json({ limit: '16kb', strict: true }));
 
   // 1. Bank Summary & Marking Scheme
@@ -266,7 +278,7 @@ async function createServer() {
         return res.status(400).json({ error: 'Invalid subject practice submission payload.' });
       }
 
-      const { subject, questionIds, answers } = parsed.data;
+      const { subject, questionIds, answers, telemetry: rawTelemetry } = parsed.data;
       const questionMap = new Map(ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
       const seen = new Set<string>();
       const matched: QuestionRecord[] = [];
@@ -285,11 +297,23 @@ async function createServer() {
 
       const subjectMeta = getSubjectMeta(subject);
       const sanitizedAnswers = sanitizeAnswersForQuestions(matched, answers);
-      const graded = gradeSession(matched, sanitizedAnswers, new Date().toISOString(), {
+      const nowIso = new Date().toISOString();
+      const baseGraded = gradeSession(matched, sanitizedAnswers, nowIso, {
         dayOverride: 0,
         practiceSubject: subject,
         sessionLabel: `${subjectMeta.name} Practice`,
       });
+      const verifiedTelemetry = rawTelemetry
+        ? computeAuthoritativePaperTelemetry(
+            matched,
+            rawTelemetry as Partial<PaperTelemetryReport>,
+            sanitizedAnswers,
+            nowIso
+          )
+        : undefined;
+      const graded = verifiedTelemetry
+        ? attachTelemetryToGradedResult(baseGraded, verifiedTelemetry)
+        : baseGraded;
 
       return res.json({
         verifiedByServer: true,
@@ -314,7 +338,7 @@ async function createServer() {
         return res.status(400).json({ error: 'Invalid quiz submission payload.' });
       }
 
-      const { day, answers } = parsed.data;
+      const { day, answers, telemetry: rawTelemetry } = parsed.data;
       const subject = parsed.data.subject ?? 'general-science';
       const questions = getQuestionsForSubjectDay(subject, day);
       if (questions.length !== 20) {
@@ -325,11 +349,23 @@ async function createServer() {
 
       const meta = getSubjectMeta(subject);
       const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
-      const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+      const nowIso = new Date().toISOString();
+      const baseGraded = gradeSession(questions, sanitizedAnswers, nowIso, {
         dayOverride: day,
         practiceSubject: subject,
         sessionLabel: `${meta.shortName} · Day ${String(day).padStart(2, '0')}`,
       });
+      const verifiedTelemetry = rawTelemetry
+        ? computeAuthoritativePaperTelemetry(
+            questions,
+            rawTelemetry as Partial<PaperTelemetryReport>,
+            sanitizedAnswers,
+            nowIso
+          )
+        : undefined;
+      const graded = verifiedTelemetry
+        ? attachTelemetryToGradedResult(baseGraded, verifiedTelemetry)
+        : baseGraded;
       return res.json({
         verifiedByServer: true,
         authenticatedUid: authResult.uid,
@@ -462,7 +498,7 @@ async function createServer() {
         return res.status(400).json({ error: 'Invalid CDS English submission payload.' });
       }
 
-      const { day, answers } = parsed.data;
+      const { day, answers, telemetry: rawTelemetry } = parsed.data;
       const questions = getCdsEnglishQuestionsForDay(day);
       if (questions.length !== 20) {
         return res.status(404).json({
@@ -471,12 +507,24 @@ async function createServer() {
       }
 
       const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
-      const graded = gradeSession(questions, sanitizedAnswers, new Date().toISOString(), {
+      const nowIso = new Date().toISOString();
+      const baseGraded = gradeSession(questions, sanitizedAnswers, nowIso, {
         dayOverride: day,
         examId: 'cds',
         practiceSubject: 'cds-english',
         sessionLabel: `CDS English · Day ${String(day).padStart(2, '0')}`,
       });
+      const verifiedTelemetry = rawTelemetry
+        ? computeAuthoritativePaperTelemetry(
+            questions,
+            rawTelemetry as Partial<PaperTelemetryReport>,
+            sanitizedAnswers,
+            nowIso
+          )
+        : undefined;
+      const graded = verifiedTelemetry
+        ? attachTelemetryToGradedResult(baseGraded, verifiedTelemetry)
+        : baseGraded;
 
       return res.json({
         verifiedByServer: true,
@@ -618,7 +666,7 @@ async function createServer() {
         return res.status(400).json({ error: 'Invalid mistakes drill payload.' });
       }
 
-      const { questionIds, answers } = parsed.data;
+      const { questionIds, answers, telemetry: rawTelemetry } = parsed.data;
       const questionMap = new Map(COMBINED_PLATFORM_QUESTIONS.map((q) => [q.id, q]));
       const seen = new Set<string>();
       const matchedQuestions: QuestionRecord[] = [];
@@ -634,11 +682,88 @@ async function createServer() {
       }
 
       const sanitizedAnswers = sanitizeAnswersForQuestions(matchedQuestions, answers);
-      const result = gradeMistakesDrillSession(matchedQuestions, sanitizedAnswers);
+      const nowIso = new Date().toISOString();
+      const baseResult = gradeMistakesDrillSession(matchedQuestions, sanitizedAnswers);
+      const verifiedTelemetry = rawTelemetry
+        ? computeAuthoritativePaperTelemetry(
+            matchedQuestions,
+            rawTelemetry as Partial<PaperTelemetryReport>,
+            sanitizedAnswers,
+            nowIso
+          )
+        : undefined;
+      const result = verifiedTelemetry
+        ? attachTelemetryToMistakesDrillResult(baseResult, verifiedTelemetry)
+        : baseResult;
       return res.json({
         verifiedByServer: true,
         authenticatedUid: authResult.uid,
         result,
+      });
+    }
+  );
+
+  // 8b. Dedicated Server-Side Behavioral Telemetry Verification & Section Timing Analysis
+  app.post(
+    '/api/telemetry/analyze',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'telemetry-analyze'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+
+      const parsed = TelemetryAnalyzePayloadSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: 'Invalid telemetry analysis payload.' });
+      }
+
+      const { practiceSubject, day, questionIds, answers, telemetry: rawTelemetry } = parsed.data;
+      let questions: QuestionRecord[] = [];
+
+      if (questionIds && questionIds.length > 0) {
+        const questionMap = new Map(COMBINED_PLATFORM_QUESTIONS.map((q) => [q.id, q]));
+        const seen = new Set<string>();
+        for (const id of questionIds) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const found = questionMap.get(id);
+          if (found) questions.push(found);
+        }
+      } else if (typeof day === 'number' && day >= 1 && day <= 50) {
+        if (practiceSubject === 'cds-english') {
+          questions = getCdsEnglishQuestionsForDay(day);
+        } else {
+          questions = getQuestionsForSubjectDay(practiceSubject ?? 'general-science', day);
+        }
+      } else {
+        const questionMap = new Map(COMBINED_PLATFORM_QUESTIONS.map((q) => [q.id, q]));
+        const seen = new Set<string>();
+        for (const entry of rawTelemetry.perQuestion) {
+          const id = String(entry.questionId);
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const found = questionMap.get(id);
+          if (found) questions.push(found);
+        }
+      }
+
+      if (questions.length === 0) {
+        return res.status(404).json({ error: 'No matching verified questions found for telemetry analysis.' });
+      }
+
+      const sanitizedAnswers = sanitizeAnswersForQuestions(questions, answers);
+      const telemetry = computeAuthoritativePaperTelemetry(
+        questions,
+        rawTelemetry as Partial<PaperTelemetryReport>,
+        sanitizedAnswers,
+        new Date().toISOString()
+      );
+
+      return res.json({
+        verifiedByServer: true,
+        authenticatedUid: authResult.uid,
+        telemetry,
       });
     }
   );

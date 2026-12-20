@@ -30,6 +30,7 @@ import {
   formatCdsFormatLabel,
 } from './QuestionStemRenderer';
 import { AnimatedCounter, ScrollReveal } from './ScrollMotionPrimitives';
+import { QuestionTelemetryStrip, TelemetryInsightsPanel } from './TelemetryInsightsPanel';
 import type {
   ExamId,
   MistakeBookmarkItem,
@@ -42,6 +43,15 @@ import type {
 } from '../types/quiz';
 
 import { shouldResetComponentForScope } from '../lib/sessionIsolation';
+import {
+  BehavioralTelemetryEngine,
+  attachTelemetryToMistakeItems,
+  attachTelemetryToMistakesDrillResult,
+  buildAnswerKeyFromReviews,
+  buildQuestionMeta,
+  normalizePointerMode,
+  type PointerMode,
+} from '../lib/behavioralTelemetry';
 
 interface MistakesBookmarksViewProps {
   sessionScopeKey?: string;
@@ -104,11 +114,26 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
   const [showMobilePalette, setShowMobilePalette] = useState(false);
   const isMountedRef = useRef(true);
   const scopeKeyRef = useRef(sessionScopeKey);
+  const telemetryRef = useRef<BehavioralTelemetryEngine | null>(null);
+  const lastEnteredQuestionIdRef = useRef<string | null>(null);
+  const lastPointerModeRef = useRef<PointerMode>('unknown');
+  const lastScrollYRef = useRef(0);
+  const hasScrolledDownRef = useRef(false);
+  const lastStemRevisitAtRef = useRef(0);
+
+  const destroyTelemetry = () => {
+    if (telemetryRef.current) {
+      telemetryRef.current.destroy();
+      telemetryRef.current = null;
+    }
+    lastEnteredQuestionIdRef.current = null;
+  };
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      destroyTelemetry();
     };
   }, []);
 
@@ -118,6 +143,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
       return;
     }
     scopeKeyRef.current = sessionScopeKey;
+    destroyTelemetry();
     setItems([]);
     setLoading(false);
     setError(null);
@@ -139,8 +165,39 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
   useEffect(() => {
     onDrillModeChange?.(viewMode === 'drill');
+    if (viewMode !== 'drill') {
+      destroyTelemetry();
+    }
     return () => onDrillModeChange?.(false);
   }, [viewMode, onDrillModeChange]);
+
+  // Passive upward-scroll detector for silent stem revisit tracking during drills
+  useEffect(() => {
+    if (viewMode !== 'drill' || drillQuestions.length === 0) return;
+    if (typeof window === 'undefined') return;
+
+    lastScrollYRef.current = window.scrollY;
+    hasScrolledDownRef.current = false;
+
+    const onScroll = () => {
+      const y = window.scrollY;
+      const prev = lastScrollYRef.current;
+      if (y > prev + 40) {
+        hasScrolledDownRef.current = true;
+      } else if (hasScrolledDownRef.current && y < prev - 40 && y <= 260) {
+        const now = performance.now();
+        if (now - lastStemRevisitAtRef.current >= 900) {
+          lastStemRevisitAtRef.current = now;
+          telemetryRef.current?.onStemRevisit(lastPointerModeRef.current);
+        }
+        hasScrolledDownRef.current = false;
+      }
+      lastScrollYRef.current = y;
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [viewMode, drillQuestions.length, drillIndex]);
 
   // Resolve aggregated mistakes & bookmarks whenever attempts, extras, or session scope change
   useEffect(() => {
@@ -171,7 +228,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
         if (controller.signal.aborted || !isMountedRef.current || scopeKeyRef.current !== startedScope) {
           return;
         }
-        setItems(resolved);
+        setItems(attachTelemetryToMistakeItems(resolved, attempts));
       })
       .catch((err) => {
         if (
@@ -279,9 +336,35 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
     setExpandedIds((prev) => ({ ...prev, [questionId]: !prev[questionId] }));
   };
 
+  const navigateDrill = (nextIdx: number) => {
+    const bounded = Math.max(0, Math.min(drillQuestions.length - 1, nextIdx));
+    const targetQ = drillQuestions[bounded];
+    if (
+      targetQ &&
+      telemetryRef.current &&
+      lastEnteredQuestionIdRef.current !== targetQ.questionId
+    ) {
+      lastEnteredQuestionIdRef.current = targetQ.questionId;
+      hasScrolledDownRef.current = false;
+      telemetryRef.current.enterQuestion(buildQuestionMeta(targetQ));
+    }
+    setDrillIndex(bounded);
+  };
+
   const startMistakesDrill = (queue: MistakeBookmarkItem[]) => {
     if (queue.length === 0) return;
-    setDrillQuestions(shuffleRuntimeRandom(queue));
+    const shuffled = shuffleRuntimeRandom(queue);
+    destroyTelemetry();
+    const firstQ = shuffled[0];
+    if (firstQ) {
+      const engine = new BehavioralTelemetryEngine();
+      telemetryRef.current = engine;
+      lastEnteredQuestionIdRef.current = firstQ.questionId;
+      hasScrolledDownRef.current = false;
+      lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
+      engine.startPaper(buildQuestionMeta(firstQ));
+    }
+    setDrillQuestions(shuffled);
     setDrillAnswers({});
     setDrillIndex(0);
     setDrillError(null);
@@ -296,21 +379,33 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
     const startedScope = scopeKeyRef.current;
     setDrillSubmitting(true);
     setDrillError(null);
+    telemetryRef.current?.pauseForSubmit();
+    const telemetrySnapshot = telemetryRef.current?.snapshotReport();
     try {
       const token = getAuthToken ? await getAuthToken() : undefined;
       if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
       const result = await gradeMistakesDrill(
         drillQuestions.map((q) => q.questionId),
         drillAnswers,
-        token
+        token,
+        telemetrySnapshot
       );
       if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
-      setDrillResult(result);
+      const answerKeyMap = buildAnswerKeyFromReviews(result.reviews);
+      const localTelemetry = telemetryRef.current?.finalizePaper(answerKeyMap);
+      const enrichedResult = result.telemetry
+        ? result
+        : localTelemetry
+          ? attachTelemetryToMistakesDrillResult(result, localTelemetry)
+          : result;
+      destroyTelemetry();
+      setDrillResult(enrichedResult);
       onApplyDrillMastery(result.newlyMasteredIds, result.stillIncorrectIds, startedScope);
       setViewMode('drill-result');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
+      telemetryRef.current?.resumeFromSubmit();
       setDrillError(
         err instanceof Error ? err.message : 'Unable to grade mistakes drill right now.'
       );
@@ -447,7 +542,10 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => onToggleBookmark(currentQ.questionId, scopeKeyRef.current)}
+                  onClick={() => {
+                    telemetryRef.current?.onToggleMarkForReview(!bookmarkedNow);
+                    onToggleBookmark(currentQ.questionId, scopeKeyRef.current);
+                  }}
                   aria-pressed={bookmarkedNow}
                   className={`min-h-[36px] px-3 py-1 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                     bookmarkedNow
@@ -482,6 +580,11 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 parts={currentQ.parts}
                 s1={currentQ.s1}
                 s6={currentQ.s6}
+                onPointerEnter={(e) => {
+                  const pType = normalizePointerMode(e.pointerType);
+                  if (pType !== 'unknown') lastPointerModeRef.current = pType;
+                  telemetryRef.current?.onStemRevisit(pType);
+                }}
               />
 
               <div
@@ -497,9 +600,20 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      onClick={() =>
-                        setDrillAnswers((prev) => ({ ...prev, [currentQ.questionId]: key }))
-                      }
+                      onPointerEnter={(e) => {
+                        const pType = normalizePointerMode(e.pointerType);
+                        if (pType !== 'unknown') lastPointerModeRef.current = pType;
+                        telemetryRef.current?.onOptionHoverStart(key, pType);
+                      }}
+                      onPointerLeave={() => telemetryRef.current?.onOptionHoverEnd(key)}
+                      onClick={(e) => {
+                        const pType = normalizePointerMode(
+                          (e.nativeEvent as PointerEvent).pointerType
+                        );
+                        if (pType !== 'unknown') lastPointerModeRef.current = pType;
+                        telemetryRef.current?.onOptionSelect(key, pType);
+                        setDrillAnswers((prev) => ({ ...prev, [currentQ.questionId]: key }));
+                      }}
                       className={`w-full text-left min-h-[56px] rounded-xl border px-4 py-3.5 flex items-start gap-3.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#264962] ${
                         selected
                           ? 'bg-[#EAF2F7] border-[#264962] text-[#1A3548]'
@@ -530,13 +644,14 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                 {drillAnswers[currentQ.questionId] && (
                   <button
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
+                      telemetryRef.current?.onClearSelection();
                       setDrillAnswers((prev) => {
                         const next = { ...prev };
                         delete next[currentQ.questionId];
                         return next;
-                      })
-                    }
+                      });
+                    }}
                     className="min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium text-[#864427] hover:bg-[#F9EFE8] cursor-pointer whitespace-nowrap"
                   >
                     Clear selection
@@ -549,7 +664,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
             <div className="hidden md:flex items-center justify-between gap-4">
               <button
                 type="button"
-                onClick={() => setDrillIndex((i) => Math.max(0, i - 1))}
+                onClick={() => navigateDrill(drillIndex - 1)}
                 disabled={drillIndex === 0}
                 className="min-h-[44px] px-5 py-2.5 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-2 cursor-pointer"
               >
@@ -564,7 +679,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
               {drillIndex < drillQuestions.length - 1 ? (
                 <button
                   type="button"
-                  onClick={() => setDrillIndex((i) => Math.min(drillQuestions.length - 1, i + 1))}
+                  onClick={() => navigateDrill(drillIndex + 1)}
                   className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#23211E] text-white text-sm font-medium hover:bg-[#3A3732] inline-flex items-center gap-2 cursor-pointer"
                 >
                   <span>Next Question</span>
@@ -607,7 +722,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   <button
                     key={q.questionId}
                     type="button"
-                    onClick={() => setDrillIndex(idx)}
+                    onClick={() => navigateDrill(idx)}
                     aria-label={`Go to Drill Question ${idx + 1}, ${
                       isAttempted ? 'Answered' : 'Unanswered'
                     }`}
@@ -638,7 +753,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
         <div className="md:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] bg-white/95 backdrop-blur border-t border-[#E6E2DA] px-3 flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setDrillIndex((i) => Math.max(0, i - 1))}
+            onClick={() => navigateDrill(drillIndex - 1)}
             disabled={drillIndex === 0}
             className="min-h-[44px] px-3.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs font-medium text-[#23211E] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
           >
@@ -660,7 +775,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           {drillIndex < drillQuestions.length - 1 ? (
             <button
               type="button"
-              onClick={() => setDrillIndex((i) => Math.min(drillQuestions.length - 1, i + 1))}
+              onClick={() => navigateDrill(drillIndex + 1)}
               className="min-h-[44px] px-4 rounded-xl bg-[#23211E] text-white text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
             >
               <span>Next</span>
@@ -723,7 +838,7 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                       key={q.questionId}
                       type="button"
                       onClick={() => {
-                        setDrillIndex(idx);
+                        navigateDrill(idx);
                         setShowMobilePalette(false);
                       }}
                       className={`h-11 rounded-xl border font-mono text-sm tabular-nums flex items-center justify-center cursor-pointer ${cls}`}
@@ -821,6 +936,13 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
           </div>
         </section>
 
+        {/* Confidence Meter & Time Taken by Section */}
+        <TelemetryInsightsPanel
+          telemetry={drillResult.telemetry}
+          reviews={drillResult.reviews}
+          sectionLabel="Focused Mistakes Drill"
+        />
+
         {/* Reviewed Drill Questions */}
         <div className="space-y-5">
           {drillResult.reviews.map((rev) => {
@@ -893,6 +1015,11 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   </div>
                 </div>
 
+                <QuestionTelemetryStrip
+                  telemetry={rev.telemetry}
+                  expectedTimeSec={rev.expectedTimeSec}
+                />
+
                 <QuestionStemRenderer
                   stem={rev.stem}
                   questionFormat={rev.questionFormat}
@@ -944,10 +1071,6 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                     {!isCds && rev.ncertRef && <NcertRefBadge ncertRef={rev.ncertRef} />}
                   </div>
                   <p className="text-sm text-[#3F3B36] leading-relaxed">{rev.explanation}</p>
-                  <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
-                    <span className="font-medium text-[#23211E]">Source &amp; Reference:</span>{' '}
-                    {rev.sourceReference} · {rev.referenceText}
-                  </p>
                 </div>
               </article>
             );
@@ -1440,19 +1563,12 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                         {!isCds && item.ncertRef && <NcertRefBadge ncertRef={item.ncertRef} />}
                       </div>
                       <p className="text-sm text-[#3F3B36] leading-relaxed">{item.explanation}</p>
-                      <p className="text-xs text-[#5E5952] pt-1.5 border-t border-[#E6E2DA]">
-                        <span className="font-medium text-[#23211E]">Source &amp; Reference:</span>{' '}
-                        {item.sourceReference} · {item.referenceText}
-                      </p>
                     </div>
                   ) : (
                     <div className="rounded-xl bg-[#EAF2F7] border border-[#C9DCE8] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[#264962]">
                       <div className="flex items-start gap-2">
                         <Lock className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                        <span>
-                          Answer key and explanation stay locked until you submit Day{' '}
-                          {String(item.day).padStart(2, '0')} so your practice stays spoiler-free.
-                        </span>
+                        <span>Locked until Day {String(item.day).padStart(2, '0')} is submitted.</span>
                       </div>
                       <button
                         type="button"

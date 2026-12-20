@@ -9,7 +9,7 @@ import type {
   SourceClassification,
 } from '../../types/quiz';
 import { shuffleEntireQuestionBank } from '../../lib/optionShuffler';
-import { annotateQuestionWithCutoff } from '../../lib/cutoffEngine';
+import { annotatePaperQuestionsWithCutoff } from '../../lib/cutoffEngine';
 import { CDS_SENTENCE_IMPROVEMENTS, CDS_SPOTTING_ERRORS } from './cdsGrammarPart1';
 import { CDS_FILL_BLANKS, CDS_PARTS_OF_SPEECH } from './cdsGrammarPart2';
 import { CDS_ANTONYMS, CDS_SYNONYMS } from './cdsVocabPart1';
@@ -480,7 +480,19 @@ function buildAllCdsEnglishQuestions(): QuestionRecord[] {
     });
   }
 
-  return shuffleEntireQuestionBank(rawQuestions).map(annotateQuestionWithCutoff);
+  const shuffled = shuffleEntireQuestionBank(rawQuestions);
+  const byDay = new Map<number, QuestionRecord[]>();
+  for (const q of shuffled) {
+    const arr = byDay.get(q.day) ?? [];
+    arr.push(q);
+    byDay.set(q.day, arr);
+  }
+  const annotated: QuestionRecord[] = [];
+  for (let day = 1; day <= 50; day += 1) {
+    const list = (byDay.get(day) ?? []).sort((a, b) => a.order - b.order);
+    annotated.push(...annotatePaperQuestionsWithCutoff(list));
+  }
+  return annotated;
 }
 
 export const CDS_ENGLISH_QUESTIONS: QuestionRecord[] = buildAllCdsEnglishQuestions();

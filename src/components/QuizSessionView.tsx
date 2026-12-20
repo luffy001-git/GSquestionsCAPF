@@ -43,6 +43,15 @@ import {
 } from '../lib/scoring';
 
 import { shouldResetComponentForScope } from '../lib/sessionIsolation';
+import {
+  BehavioralTelemetryEngine,
+  attachTelemetryToGradedResult,
+  buildAnswerKeyFromReviews,
+  buildQuestionMeta,
+  normalizePointerMode,
+  type PaperTelemetryReport,
+  type PointerMode,
+} from '../lib/behavioralTelemetry';
 
 interface QuizSessionViewProps {
   sessionScopeKey?: string;
@@ -67,7 +76,8 @@ interface QuizSessionViewProps {
     subject: PracticeTrackSlug,
     day: number,
     answers: Record<string, OptionKey | null>,
-    scopeKey?: string
+    scopeKey?: string,
+    telemetry?: PaperTelemetryReport
   ) => Promise<{ graded: GradedQuizResult; attempt: StoredQuizAttempt }>;
   onReviewHistoricalAttempt: (
     attempt: StoredQuizAttempt,
@@ -77,6 +87,11 @@ interface QuizSessionViewProps {
   onOpenProgress: () => void;
   bookmarkedIds?: string[];
   onToggleBookmark?: (questionId: string, scopeKey?: string) => void;
+  onAttachAttemptTelemetry?: (
+    attemptId: string,
+    telemetry: PaperTelemetryReport,
+    scopeKey?: string
+  ) => void;
   gardenIsLight?: boolean;
 }
 
@@ -101,6 +116,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   onOpenProgress,
   bookmarkedIds = [],
   onToggleBookmark,
+  onAttachAttemptTelemetry,
   gardenIsLight = true,
 }) => {
   const isCdsEnglish = subject === 'cds-english';
@@ -125,11 +141,29 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const [directReviewAttempt, setDirectReviewAttempt] = useState<StoredQuizAttempt | null>(null);
   const isMountedRef = useRef(true);
   const scopeKeyRef = useRef(sessionScopeKey);
+  const telemetryRef = useRef<BehavioralTelemetryEngine | null>(null);
+  const telemetrySessionIdRef = useRef<string | null>(null);
+  const lastEnteredQuestionIdRef = useRef<string | null>(null);
+  const lastPointerModeRef = useRef<PointerMode>('unknown');
+  const lastScrollYRef = useRef(0);
+  const hasScrolledDownRef = useRef(false);
+  const lastStemRevisitAtRef = useRef(0);
+  const retakeActiveRef = useRef(false);
+
+  const destroyTelemetry = () => {
+    if (telemetryRef.current) {
+      telemetryRef.current.destroy();
+      telemetryRef.current = null;
+    }
+    telemetrySessionIdRef.current = null;
+    lastEnteredQuestionIdRef.current = null;
+  };
 
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      destroyTelemetry();
     };
   }, []);
 
@@ -139,6 +173,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
       return;
     }
     scopeKeyRef.current = sessionScopeKey;
+    retakeActiveRef.current = false;
+    destroyTelemetry();
     setAnswers({});
     setCurrentIndex(0);
     setActiveReview(null);
@@ -219,6 +255,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setShowConfirmModal(false);
     setShowPaletteDrawer(false);
     setActiveReview(null);
+    retakeActiveRef.current = false;
+    destroyTelemetry();
 
     const hasDraft = draft && Object.keys(draft.answers).length > 0;
     if (hasDraft) {
@@ -248,6 +286,64 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     }
   }, [draft, mode, answers]);
 
+  // Instantiate BehavioralTelemetryEngine once per active test session and enter the active question
+  useEffect(() => {
+    if (mode !== 'active' || loading || questions.length === 0) return;
+    if (dayAttempts.length > 0 && !draft && !retakeActiveRef.current) return;
+
+    const sessionKey = `${sessionScopeKey}::${subject}::${day}`;
+    const boundedIdx = Math.max(0, Math.min(questions.length - 1, currentIndex));
+    const activeQ = questions[boundedIdx];
+    if (!activeQ) return;
+
+    if (!telemetryRef.current || telemetrySessionIdRef.current !== sessionKey) {
+      destroyTelemetry();
+      const engine = new BehavioralTelemetryEngine();
+      telemetryRef.current = engine;
+      telemetrySessionIdRef.current = sessionKey;
+      lastEnteredQuestionIdRef.current = activeQ.id;
+      hasScrolledDownRef.current = false;
+      lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
+      engine.startPaper(buildQuestionMeta(activeQ));
+      return;
+    }
+
+    if (lastEnteredQuestionIdRef.current !== activeQ.id) {
+      lastEnteredQuestionIdRef.current = activeQ.id;
+      hasScrolledDownRef.current = false;
+      lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
+      telemetryRef.current.enterQuestion(buildQuestionMeta(activeQ));
+    }
+  }, [mode, loading, questions, subject, day, sessionScopeKey, currentIndex, dayAttempts.length, draft]);
+
+  // Passive upward-scroll detector for silent stem revisit tracking
+  useEffect(() => {
+    if (mode !== 'active' || loading || questions.length === 0) return;
+    if (typeof window === 'undefined') return;
+
+    lastScrollYRef.current = window.scrollY;
+    hasScrolledDownRef.current = false;
+
+    const onScroll = () => {
+      const y = window.scrollY;
+      const prev = lastScrollYRef.current;
+      if (y > prev + 40) {
+        hasScrolledDownRef.current = true;
+      } else if (hasScrolledDownRef.current && y < prev - 40 && y <= 260) {
+        const now = performance.now();
+        if (now - lastStemRevisitAtRef.current >= 900) {
+          lastStemRevisitAtRef.current = now;
+          telemetryRef.current?.onStemRevisit(lastPointerModeRef.current);
+        }
+        hasScrolledDownRef.current = false;
+      }
+      lastScrollYRef.current = y;
+    };
+
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [mode, loading, questions.length, currentIndex]);
+
   const attemptedCount = useMemo(
     () =>
       questions.reduce((acc, q) => {
@@ -272,7 +368,15 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const hasPassage = Boolean(currentQuestion?.passageText);
   const currentFormatLabel = formatCdsFormatLabel(currentQuestion?.questionFormat);
 
-  const handleSelectOption = (questionId: string, option: OptionKey) => {
+  const handleSelectOption = (
+    questionId: string,
+    option: OptionKey,
+    pointerType: PointerMode = 'unknown'
+  ) => {
+    if (pointerType !== 'unknown') {
+      lastPointerModeRef.current = pointerType;
+    }
+    telemetryRef.current?.onOptionSelect(option, pointerType);
     const activeScope = scopeKeyRef.current;
     const next = { ...answers, [questionId]: option };
     setAnswers(next);
@@ -280,6 +384,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   };
 
   const handleClearOption = (questionId: string) => {
+    telemetryRef.current?.onClearSelection();
     const activeScope = scopeKeyRef.current;
     const next = { ...answers };
     delete next[questionId];
@@ -290,6 +395,16 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const handleNavigate = (nextIdx: number) => {
     const activeScope = scopeKeyRef.current;
     const bounded = Math.max(0, Math.min(questions.length - 1, nextIdx));
+    const targetQuestion = questions[bounded];
+    if (
+      targetQuestion &&
+      telemetryRef.current &&
+      lastEnteredQuestionIdRef.current !== targetQuestion.id
+    ) {
+      lastEnteredQuestionIdRef.current = targetQuestion.id;
+      hasScrolledDownRef.current = false;
+      telemetryRef.current.enterQuestion(buildQuestionMeta(targetQuestion));
+    }
     setCurrentIndex(bounded);
     if (Object.keys(answers).length > 0) {
       onSaveDraft(subject, day, answers, bounded, activeScope);
@@ -301,14 +416,39 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     const startedScope = scopeKeyRef.current;
     setSubmitting(true);
     setSubmitError(null);
+    telemetryRef.current?.pauseForSubmit();
+    const telemetrySnapshot = telemetryRef.current?.snapshotReport();
     try {
-      const { graded, attempt } = await onSubmitQuiz(subject, day, answers, startedScope);
+      const { graded, attempt } = await onSubmitQuiz(
+        subject,
+        day,
+        answers,
+        startedScope,
+        telemetrySnapshot
+      );
       if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
+      const answerKeyMap = buildAnswerKeyFromReviews(graded.reviews);
+      const localTelemetry = telemetryRef.current?.finalizePaper(answerKeyMap);
+      const resolvedTelemetry = graded.telemetry ?? localTelemetry;
+      const enrichedGraded = graded.telemetry
+        ? graded
+        : resolvedTelemetry
+          ? attachTelemetryToGradedResult(graded, resolvedTelemetry)
+          : graded;
+      const enrichedAttempt = resolvedTelemetry
+        ? { ...attempt, telemetry: resolvedTelemetry }
+        : attempt;
+      if (resolvedTelemetry) {
+        onAttachAttemptTelemetry?.(attempt.id, resolvedTelemetry, startedScope);
+      }
+      retakeActiveRef.current = false;
+      destroyTelemetry();
       setShowConfirmModal(false);
-      setActiveReview({ result: graded, attempt });
+      setActiveReview({ result: enrichedGraded, attempt: enrichedAttempt });
       setMode('review');
     } catch (err) {
       if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
+      telemetryRef.current?.resumeFromSubmit();
       setSubmitError(
         err instanceof Error ? err.message : 'Unable to grade quiz right now. Please try again.'
       );
@@ -326,7 +466,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     try {
       const result = await onReviewHistoricalAttempt(attempt, startedScope);
       if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
-      setActiveReview({ result, attempt });
+      const enrichedResult = attempt.telemetry
+        ? attachTelemetryToGradedResult(result, attempt.telemetry)
+        : result;
+      setActiveReview({ result: enrichedResult, attempt });
       setMode('review');
     } catch (err) {
       if (!isMountedRef.current || scopeKeyRef.current !== startedScope) return;
@@ -341,6 +484,18 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   };
 
   const handleStartRetake = () => {
+    retakeActiveRef.current = true;
+    destroyTelemetry();
+    const firstQ = questions[0];
+    if (firstQ) {
+      const engine = new BehavioralTelemetryEngine();
+      telemetryRef.current = engine;
+      telemetrySessionIdRef.current = `${scopeKeyRef.current}::${subject}::${day}`;
+      lastEnteredQuestionIdRef.current = firstQ.id;
+      hasScrolledDownRef.current = false;
+      lastScrollYRef.current = typeof window !== 'undefined' ? window.scrollY : 0;
+      engine.startPaper(buildQuestionMeta(firstQ));
+    }
     setAnswers({});
     setCurrentIndex(0);
     setActiveReview(null);
@@ -749,7 +904,7 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
       {/* Linear Session Progress Bar */}
       <div
-        className={`w-full h-1.5 rounded-full overflow-hidden mb-5 sm:mb-6 ${
+        className={`w-full h-1.5 rounded-full overflow-hidden mb-4 sm:mb-5 ${
           gardenIsLight ? 'bg-[#EBE8E1]/75' : 'bg-white/14'
         }`}
         aria-hidden="true"
@@ -761,6 +916,45 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
           style={{ width: `${((currentIndex + 1) / questions.length) * 100}%` }}
         />
       </div>
+
+      {/* Mobile / Tablet Highlighted Live Cutoff Strip */}
+      {questions.length > 0 && (
+        <div
+          className={`lg:hidden mb-4 rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+            gardenIsLight
+              ? 'bg-[#FFFBEB] border-[#F59E0B]/65 text-[#78350F] shadow-[0_2px_10px_rgba(217,119,6,0.10)]'
+              : 'bg-[#F59E0B]/14 border-[#FBBF24]/50 text-[#FEF3C7] shadow-[0_0_16px_rgba(245,158,11,0.14)]'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                gardenIsLight ? 'bg-[#D97706]' : 'bg-[#FBBF24]'
+              }`}
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wider opacity-85">
+                Live Cutoff
+              </p>
+              <p className="font-mono text-xs font-semibold tabular-nums truncate">
+                At Q{currentIndex + 1}:{' '}
+                {(currentCutoffEntry?.cumulativeCutoffAtThisQuestion ?? 0).toFixed(2)} /{' '}
+                {sessionCutoffs.totalCutoff.toFixed(2)}
+              </p>
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <p className="font-mono text-base font-bold tabular-nums leading-tight">
+              {sessionCutoffs.totalCutoff.toFixed(2)}
+              <span className="text-xs font-medium opacity-75"> / {sessionCutoffs.maxMarks}</span>
+            </p>
+            <p className="font-mono text-[11px] font-semibold tabular-nums opacity-85">
+              {sessionCutoffs.cutoffPercent}% target
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Mobile / Tablet Collapsible Reading Passage for Cloze & RC */}
       {hasPassage && currentQuestion?.passageText && (
@@ -892,21 +1086,29 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5 shrink-0">
-                  <span className="font-mono text-[11px] tabular-nums">
-                    {currentQuestion.examCycle
-                      ? currentQuestion.examCycle
-                      : `${currentQuestion.sourceClassification}${
-                          currentQuestion.pyqYear ?? currentQuestion.sourceYear
-                            ? ` (${currentQuestion.pyqYear ?? currentQuestion.sourceYear})`
-                            : ''
-                        }`}
-                  </span>
+                  {(currentQuestion.examCycle ||
+                    currentQuestion.sourceClassification === 'Exact PYQ' ||
+                    currentQuestion.sourceClassification === 'PYQ-based variation' ||
+                    Boolean(currentQuestion.pyqYear ?? currentQuestion.sourceYear)) && (
+                    <span className="font-mono text-[11px] tabular-nums">
+                      {currentQuestion.examCycle
+                        ? currentQuestion.examCycle
+                        : `${currentQuestion.sourceClassification}${
+                            currentQuestion.pyqYear ?? currentQuestion.sourceYear
+                              ? ` (${currentQuestion.pyqYear ?? currentQuestion.sourceYear})`
+                              : ''
+                          }`}
+                    </span>
+                  )}
                   {onToggleBookmark && (() => {
                     const isCurrentBookmarked = bookmarkedSet.has(currentQuestion.id);
                     return (
                     <button
                       type="button"
-                      onClick={() => onToggleBookmark(currentQuestion.id, scopeKeyRef.current)}
+                      onClick={() => {
+                        telemetryRef.current?.onToggleMarkForReview(!isCurrentBookmarked);
+                        onToggleBookmark(currentQuestion.id, scopeKeyRef.current);
+                      }}
                       aria-pressed={isCurrentBookmarked}
                       aria-label={
                         isCurrentBookmarked
@@ -944,6 +1146,11 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 s1={currentQuestion.s1}
                 s6={currentQuestion.s6}
                 gardenIsLight={gardenIsLight}
+                onPointerEnter={(e) => {
+                  const pType = normalizePointerMode(e.pointerType);
+                  if (pType !== 'unknown') lastPointerModeRef.current = pType;
+                  telemetryRef.current?.onStemRevisit(pType);
+                }}
               />
 
               {/* Selectable Options A-D */}
@@ -960,7 +1167,19 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      onClick={() => handleSelectOption(currentQuestion.id, key)}
+                      onPointerEnter={(e) => {
+                        const pType = normalizePointerMode(e.pointerType);
+                        if (pType !== 'unknown') lastPointerModeRef.current = pType;
+                        telemetryRef.current?.onOptionHoverStart(key, pType);
+                      }}
+                      onPointerLeave={() => telemetryRef.current?.onOptionHoverEnd(key)}
+                      onClick={(e) =>
+                        handleSelectOption(
+                          currentQuestion.id,
+                          key,
+                          normalizePointerMode((e.nativeEvent as PointerEvent).pointerType)
+                        )
+                      }
                       className={`w-full text-left min-h-[54px] rounded-xl border px-4 py-3.5 flex items-start gap-3.5 cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#264962] ${
                         gardenIsLight
                           ? selected
@@ -992,16 +1211,15 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                 })}
               </div>
 
-              {/* Footer Row inside card: Clear Selection + Reference Note */}
-              <div
-                className={`pt-4 border-t flex flex-wrap items-center justify-between gap-3 text-xs ${
-                  gardenIsLight
-                    ? 'border-[#E6E2DA]/70 text-[#5E5952]'
-                    : 'border-white/12 text-[#D6C9CD]'
-                }`}
-              >
-                <span>Solutions unlock after final submission.</span>
-                {answers[currentQuestion.id] && (
+              {/* Footer Row inside card: shown only when Clear Selection applies */}
+              {answers[currentQuestion.id] && (
+                <div
+                  className={`pt-4 border-t flex items-center justify-end text-xs ${
+                    gardenIsLight
+                      ? 'border-[#E6E2DA]/70 text-[#5E5952]'
+                      : 'border-white/12 text-[#D6C9CD]'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => handleClearOption(currentQuestion.id)}
@@ -1013,8 +1231,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                   >
                     Clear selection
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </article>
           )}
 
@@ -1215,30 +1433,74 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                   </p>
                 </>
               )}
-              {questions.length > 0 && (
-                <div
-                  className={`pt-2.5 mt-2.5 border-t space-y-1 ${
-                    gardenIsLight ? 'border-[#E6E2DA]/70' : 'border-white/12'
-                  }`}
-                >
-                  <p
-                    className={`font-medium ${
-                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              {questions.length > 0 && (() => {
+                const cum = currentCutoffEntry?.cumulativeCutoffAtThisQuestion ?? 0;
+                const total = sessionCutoffs.totalCutoff;
+                const cumPct = total > 0 ? Math.min(100, Math.round((cum / total) * 100)) : 0;
+                return (
+                  <div
+                    className={`mt-3 rounded-xl border p-3.5 space-y-2.5 ${
+                      gardenIsLight
+                        ? 'bg-[#FFFBEB] border-[#F59E0B]/70 text-[#78350F] shadow-[0_3px_12px_rgba(217,119,6,0.12)]'
+                        : 'bg-[#F59E0B]/14 border-[#FBBF24]/50 text-[#FEF3C7] shadow-[0_0_20px_rgba(245,158,11,0.16)]'
                     }`}
                   >
-                    Dynamic Cutoff Engine
-                  </p>
-                  <p className="font-mono text-[11px] tabular-nums">
-                    At Q{currentIndex + 1}:{' '}
-                    {(currentCutoffEntry?.cumulativeCutoffAtThisQuestion ?? 0).toFixed(2)} /{' '}
-                    {sessionCutoffs.totalCutoff.toFixed(2)}
-                  </p>
-                  <p className="font-mono text-[11px] tabular-nums">
-                    Target: {sessionCutoffs.totalCutoff.toFixed(2)} / {sessionCutoffs.maxMarks} (
-                    {sessionCutoffs.cutoffPercent}%)
-                  </p>
-                </div>
-              )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            gardenIsLight ? 'bg-[#D97706]' : 'bg-[#FBBF24]'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>Dynamic Cutoff</span>
+                      </span>
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-bold tabular-nums ${
+                          gardenIsLight
+                            ? 'bg-[#F59E0B]/20 text-[#92400E]'
+                            : 'bg-[#FBBF24]/22 text-[#FDE68A]'
+                        }`}
+                      >
+                        {sessionCutoffs.cutoffPercent}%
+                      </span>
+                    </div>
+
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="font-mono text-2xl font-bold tabular-nums leading-none">
+                        {total.toFixed(2)}
+                        <span className="text-sm font-medium opacity-75">
+                          {' '}
+                          / {sessionCutoffs.maxMarks}
+                        </span>
+                      </p>
+                      <span className="text-[11px] font-medium opacity-80">target score</span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between font-mono text-[11px] font-semibold tabular-nums">
+                        <span>Cumulative at Q{currentIndex + 1}</span>
+                        <span>
+                          {cum.toFixed(2)} / {total.toFixed(2)}
+                        </span>
+                      </div>
+                      <div
+                        className={`h-1.5 w-full rounded-full overflow-hidden ${
+                          gardenIsLight ? 'bg-[#F59E0B]/20' : 'bg-white/15'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        <div
+                          className={`h-full rounded-full transition-all duration-200 ${
+                            gardenIsLight ? 'bg-[#D97706]' : 'bg-[#FBBF24]'
+                          }`}
+                          style={{ width: `${cumPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </aside>
         )}
