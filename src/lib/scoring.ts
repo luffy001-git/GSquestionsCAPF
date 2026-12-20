@@ -24,6 +24,15 @@ import {
   normalizePracticeTrackSlug,
 } from '../data/subjects';
 import { resolveNcertRefForQuestion } from './ncertMapping';
+import {
+  DIFFICULTY_CUTOFF_PARAMS,
+  computeCutoffSummary,
+  computeQuestionCutoff,
+  computeTestCutoffs,
+  deriveSourceRef,
+  getMarkingForQuestion,
+  resolveQuestionDifficultyLevel,
+} from './cutoffEngine';
 
 const ALL_PRACTICE_TRACKS: readonly PracticeTrackSlug[] = [...ALLOWED_SUBJECTS, 'cds-english'];
 
@@ -73,6 +82,17 @@ export function expectedDifficultyForOrder(order: number): DifficultyLevel {
 }
 
 export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
+  const difficultyLevel = resolveQuestionDifficultyLevel(q);
+  const { positiveMarks, negativePenalty } = getMarkingForQuestion(q);
+  const questionCutoff =
+    typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
+      ? q.questionCutoff
+      : computeQuestionCutoff(difficultyLevel, positiveMarks, negativePenalty);
+  const cutoffWeight =
+    typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
+      ? q.cutoffWeight
+      : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+
   return {
     id: q.id,
     day: q.day,
@@ -83,6 +103,10 @@ export function stripQuestionForClient(q: QuestionRecord): PublicQuestion {
     topic: q.topic,
     difficulty: q.difficulty,
     difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
+    difficultyLevel,
+    questionCutoff,
+    cutoffWeight,
+    sourceRef: deriveSourceRef(q),
     sourceClassification: q.sourceClassification,
     sourceYear: q.sourceYear,
     pyqYear: q.pyqYear ?? q.sourceYear,
@@ -125,6 +149,7 @@ export function gradeSession(
   const correctMarks = isCdsEnglish ? CDS_ENGLISH_CORRECT_MARKS : CAPF_CORRECT_MARKS;
   const negativePenalty = isCdsEnglish ? CDS_ENGLISH_NEGATIVE_PENALTY : CAPF_NEGATIVE_PENALTY;
   const unansweredMarks = isCdsEnglish ? CDS_ENGLISH_UNANSWERED_MARKS : CAPF_UNANSWERED_MARKS;
+  const testCutoffs = computeTestCutoffs(sorted, correctMarks, negativePenalty);
 
   let correctCount = 0;
   let incorrectCount = 0;
@@ -202,6 +227,16 @@ export function gradeSession(
       topicMap.set(topicKey, t);
     }
 
+    const difficultyLevel = resolveQuestionDifficultyLevel(q);
+    const questionCutoff =
+      typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
+        ? q.questionCutoff
+        : computeQuestionCutoff(difficultyLevel, correctMarks, negativePenalty);
+    const cutoffWeight =
+      typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
+        ? q.cutoffWeight
+        : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+
     return {
       questionId: q.id,
       order: options?.practiceSubject ? idx + 1 : q.order,
@@ -211,6 +246,11 @@ export function gradeSession(
       topic: q.topic,
       difficulty: q.difficulty,
       difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
+      difficultyLevel,
+      questionCutoff,
+      cutoffWeight,
+      cumulativeCutoff: testCutoffs.perQuestion[idx]?.cumulativeCutoffAtThisQuestion,
+      sourceRef: deriveSourceRef(q),
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,
@@ -267,6 +307,8 @@ export function gradeSession(
       ? round2(rawScore * (120 / sorted.length))
       : undefined;
 
+  const cutoffSummary = computeCutoffSummary(sorted, correctMarks, negativePenalty);
+
   return {
     day: options?.dayOverride !== undefined ? options.dayOverride : (sorted[0]?.day ?? 1),
     ...(isCdsEnglish ? { examId: 'cds' as const } : { examId: 'capf' as const }),
@@ -279,6 +321,10 @@ export function gradeSession(
     unansweredCount,
     score,
     maxScore,
+    liveCutoff: cutoffSummary.liveCutoff,
+    finalCutoff: cutoffSummary.finalCutoff,
+    cutoffPercent: testCutoffs.cutoffPercent,
+    cutoffSummary,
     ...(projectedPaperScore !== undefined
       ? { projectedPaperScore, projectedMaxScore: CDS_ENGLISH_PAPER_MAX_MARKS }
       : {}),

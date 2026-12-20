@@ -7,7 +7,7 @@ import type {
 import { mapDifficultyToTier } from '../subjects';
 import { SUBJECT_DAY_PLANS } from '../subjectCurricula';
 
-const AUDIT_DATE = '2026-12-06';
+const AUDIT_DATE = '2026-12-20';
 const OPTION_KEYS: readonly OptionKey[] = ['A', 'B', 'C', 'D'];
 
 function normalizeStem(stem: string): string {
@@ -171,17 +171,24 @@ function genHcfLcm(k: number, hard: boolean): GeneratedProblem {
 
 function genPercentages(k: number, hard: boolean): GeneratedProblem {
   if (!hard) {
-    const pct = [15, 20, 25, 30, 35, 40][k % 6];
-    const base = 200 + (k % 15) * 40;
-    const ans = (base * (100 + pct)) / 100;
+    // Multi-step Level 4 reverse percentage problem (find original after increase + tax/deduction)
+    const pct = [10, 20, 25, 40][k % 4];
+    const orig = 200 + (k % 12) * 50;
+    const afterInc = (orig * (100 + pct)) / 100;
+    const restorePct = Number(((pct / (100 + pct)) * 100).toFixed(2));
+    const restoreStr = Number.isInteger(restorePct) ? `${restorePct}%` : `${restorePct.toFixed(2)}%`;
     return {
       subtopic: 'Quantitative Aptitude',
-      topic: 'Percentage Increase & Decrease',
+      topic: 'Percentage Restoration & Base Shifting',
       chapter: 'Ch. 3 — Percentages & Growth',
-      stem: `The monthly ration allotment of a unit is increased by ${pct}% from ₹${base}. What is the new monthly allotment?`,
-      correct: `₹${ans}`,
-      distractors: [`₹${ans - 20}`, `₹${ans + 20}`, `₹${base + pct}`],
-      explanation: `Increase = ${pct}% of ₹${base} = ₹${(base * pct) / 100}. New allotment = ₹${base} + ₹${(base * pct) / 100} = ₹${ans}.`,
+      stem: `A unit's monthly ration budget of ₹${orig} is raised by ${pct}% to ₹${afterInc}. By what percentage must the new budget be reduced to return it exactly to the original ₹${orig}?`,
+      correct: restoreStr,
+      distractors: [
+        `${pct}%`,
+        `${Number((restorePct + 2.5).toFixed(2))}%`,
+        `${Number(Math.max(1, restorePct - 2.5).toFixed(2))}%`,
+      ],
+      explanation: `Base shifts from ₹${orig} to ₹${afterInc}. Required reduction = (₹${afterInc - orig} / ₹${afterInc}) × 100 = ${pct}/(100 + ${pct}) × 100 = ${restoreStr}. Simply reducing by ${pct}% would give a lower value because the percentage applies to the larger base.`,
     };
   }
   const a = [10, 20, 25, 30, 15][k % 5];
@@ -212,15 +219,24 @@ function genProfitLoss(k: number, hard: boolean): GeneratedProblem {
   const cp = 400 + (k % 18) * 100;
   const profitPct = [10, 15, 20, 25, 30][k % 5];
   if (!hard) {
-    const sp = (cp * (100 + profitPct)) / 100;
+    // Multi-step Level 4: profit/loss base reversal (find CP from SP and verify false-base trap)
+    const cpCalc = 500 + (k % 15) * 100;
+    const pRate = [10, 20, 25, 30][k % 4];
+    const sp = (cpCalc * (100 + pRate)) / 100;
+    const targetProfit = pRate + 10;
+    const newSp = (cpCalc * (100 + targetProfit)) / 100;
     return {
       subtopic: 'Quantitative Aptitude',
-      topic: 'Profit & Loss Fundamentals',
+      topic: 'Profit & Loss — Base Reversal',
       chapter: 'Ch. 4 — Profit, Loss & Discounts',
-      stem: `A tactical backpack is bought for ₹${cp} and sold at a profit of ${profitPct}%. What is its selling price?`,
-      correct: `₹${sp}`,
-      distractors: [`₹${sp - 40}`, `₹${sp + 50}`, `₹${cp + profitPct}`],
-      explanation: `SP = CP × (100 + Profit%)/100 = ₹${cp} × ${100 + profitPct}/100 = ₹${sp}.`,
+      stem: `Selling a tactical pack for ₹${sp} yields a profit of ${pRate}% on cost price. At what selling price must it be sold to earn a ${targetProfit}% profit on cost price?`,
+      correct: `₹${newSp}`,
+      distractors: [
+        `₹${Math.round(sp * 1.1)}`,
+        `₹${newSp - 50}`,
+        `₹${newSp + 60}`,
+      ],
+      explanation: `First recover CP = SP × 100 / (100 + ${pRate}) = ₹${sp} × 100 / ${100 + pRate} = ₹${cpCalc}. Then target SP = ₹${cpCalc} × ${100 + targetProfit}/100 = ₹${newSp}. Adding 10% directly to ₹${sp} (₹${Math.round(sp * 1.1)}) is a common base-shift error.`,
     };
   }
   const markup = [20, 25, 40, 50, 60][k % 5];
@@ -252,19 +268,23 @@ function genInterest(k: number, hard: boolean): GeneratedProblem {
   const t = [2, 3, 4, 5][(k + 1) % 4];
 
   if (!hard) {
+    // Multi-step Level 4: Compound Interest growth ratio / time-to-amount deduction
     const si = (p * r * t) / 100;
+    const totalAmt = p + si;
+    const extraYearAmt = p + (p * r * (t + 1)) / 100;
+    const annualInterest = (p * r) / 100;
     return {
       subtopic: 'Quantitative Aptitude',
-      topic: 'Simple Interest',
+      topic: 'Simple Interest — Rate & Principal Recovery',
       chapter: 'Ch. 5 — Simple & Compound Interest',
-      stem: `Calculate the Simple Interest earned on a principal of ₹${p.toLocaleString('en-IN')} at ${r}% per annum for ${t} years.`,
-      correct: `₹${si.toLocaleString('en-IN')}`,
+      stem: `A sum at simple interest amounts to ₹${totalAmt.toLocaleString('en-IN')} in ${t} years and to ₹${extraYearAmt.toLocaleString('en-IN')} in ${t + 1} years at the same annual rate. What is the original principal?`,
+      correct: `₹${p.toLocaleString('en-IN')}`,
       distractors: [
-        `₹${(si + 200).toLocaleString('en-IN')}`,
-        `₹${Math.max(100, si - 200).toLocaleString('en-IN')}`,
-        `₹${((p * r * (t + 1)) / 100).toLocaleString('en-IN')}`,
+        `₹${(p + annualInterest).toLocaleString('en-IN')}`,
+        `₹${Math.max(500, p - annualInterest).toLocaleString('en-IN')}`,
+        `₹${(totalAmt - annualInterest).toLocaleString('en-IN')}`,
       ],
-      explanation: `Simple Interest SI = (P × R × T) / 100 = (${p} × ${r} × ${t}) / 100 = ₹${si}.`,
+      explanation: `1 year of simple interest = ₹${extraYearAmt} − ₹${totalAmt} = ₹${annualInterest}. Over ${t} years, total SI = ${t} × ₹${annualInterest} = ₹${si}. Original principal = ₹${totalAmt} − ₹${si} = ₹${p} (implied rate = ${r}% p.a.).`,
     };
   }
   // Exact 2-year CI − SI difference = P * (r/100)^2
@@ -964,11 +984,13 @@ export function compileMentalAbilityBank(
         subtopic: generated.subtopic,
         topic: generated.topic,
         difficulty,
+        difficultyLevel: order <= 13 ? 4 : 5,
         difficultyTier: mapDifficultyToTier(difficulty),
         sourceClassification: order % 3 === 0 ? 'Supplementary practice' : 'Frequently tested concept',
         sourceYear: null,
         pyqYear: null,
         sourceReference: `UPSC CAPF Standard MCQ · ${generated.subtopic}`,
+        sourceRef: `UPSC CAPF (AC) Paper-I Aptitude Standard — ${generated.chapter}`,
         verificationStatus: 'Verified',
         stem: generated.stem,
         options,

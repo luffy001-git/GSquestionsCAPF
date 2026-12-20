@@ -57,6 +57,24 @@ export type ScienceSubject = PaperOneSubjectSlug;
 
 export type DifficultyLevel = 'Basic' | 'Standard' | 'Advanced' | 'Challenging';
 export type DifficultyTier = 'Easy' | 'Medium' | 'Hard';
+export type NumericDifficultyLevel = 1 | 2 | 3 | 4 | 5;
+
+export interface CutoffParams {
+  p: number;
+  a: number;
+}
+
+export interface CutoffSummary {
+  activeQuestionCount: number;
+  liveCutoff: number;
+  finalCutoff: number;
+  maxScore: number;
+  cutoffPercent?: number;
+  averageDifficultyLevel: number;
+  byDifficultyLevel: Record<NumericDifficultyLevel, number>;
+  positiveMarks: number;
+  negativePenalty: number;
+}
 
 export type SourceClassification =
   | 'Exact PYQ'
@@ -94,6 +112,10 @@ export interface LegacyQuestionSeed {
   subject: LegacyScienceDiscipline;
   topic: string;
   difficulty: DifficultyLevel;
+  difficultyLevel?: NumericDifficultyLevel;
+  questionCutoff?: number;
+  cutoffWeight?: number;
+  sourceRef?: string;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   sourceReference: string;
@@ -116,6 +138,10 @@ export interface QuestionRecord {
   topic: string;
   difficulty: DifficultyLevel;
   difficultyTier: DifficultyTier;
+  difficultyLevel?: NumericDifficultyLevel;
+  questionCutoff?: number;
+  cutoffWeight?: number;
+  sourceRef?: string;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
@@ -148,6 +174,10 @@ export interface PublicQuestion {
   topic: string;
   difficulty: DifficultyLevel;
   difficultyTier: DifficultyTier;
+  difficultyLevel?: NumericDifficultyLevel;
+  questionCutoff?: number;
+  cutoffWeight?: number;
+  sourceRef?: string;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
@@ -189,6 +219,11 @@ export interface QuestionReviewItem {
   topic: string;
   difficulty: DifficultyLevel;
   difficultyTier: DifficultyTier;
+  difficultyLevel?: NumericDifficultyLevel;
+  questionCutoff?: number;
+  cutoffWeight?: number;
+  cumulativeCutoff?: number;
+  sourceRef?: string;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;
@@ -263,6 +298,10 @@ export interface GradedQuizResult {
   maxScore: number;
   projectedPaperScore?: number;
   projectedMaxScore?: number;
+  liveCutoff?: number;
+  finalCutoff?: number;
+  cutoffPercent?: number;
+  cutoffSummary?: CutoffSummary;
   accuracyPct: number;
   markingScheme: {
     correctMarks: number;
@@ -375,6 +414,12 @@ export interface BankSummaryResponse {
     difficultyCurveValid: boolean;
     lastAuditedAt: string;
   };
+  cutoffSummary?: {
+    byDifficultyLevel: Record<NumericDifficultyLevel, number>;
+    capfSessionCutoffAvg: number;
+    capfPerQuestionAvg: number;
+    totalBankCutoff: number;
+  };
 }
 
 export interface StudyExtrasState {
@@ -393,6 +438,10 @@ export interface MistakeBookmarkItem {
   topic: string;
   difficulty: DifficultyLevel;
   difficultyTier: DifficultyTier;
+  difficultyLevel?: NumericDifficultyLevel;
+  questionCutoff?: number;
+  cutoffWeight?: number;
+  sourceRef?: string;
   sourceClassification: SourceClassification;
   sourceYear: number | null;
   pyqYear: number | null;

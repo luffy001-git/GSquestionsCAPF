@@ -14,7 +14,7 @@ import {
 import type { GradedQuizResult, OptionKey, StoredQuizAttempt } from '../types/quiz';
 import { getSubjectMeta } from '../data/subjects';
 import { NcertRefBadge } from './NcertRefBadge';
-import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
+import { CutoffBadge, DifficultyBadge, SubjectBadge } from './QuestionBadges';
 import {
   PassagePane,
   QuestionStemRenderer,
@@ -124,6 +124,22 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
               {dayTitle}
             </h1>
             <p className="text-xs text-[#5E5952]">{result.markingScheme.label}</p>
+            {typeof result.finalCutoff === 'number' && (
+              <p className="font-mono text-xs tabular-nums text-[#3F3A34]">
+                Dynamic Cutoff: {result.finalCutoff.toFixed(2)} / {result.maxScore}
+                {typeof result.cutoffPercent === 'number' ? ` (${result.cutoffPercent}%)` : ''}
+                {' · '}
+                <span
+                  className={
+                    result.score >= result.finalCutoff
+                      ? 'font-semibold text-[#254D34]'
+                      : 'font-semibold text-[#864427]'
+                  }
+                >
+                  {result.score >= result.finalCutoff ? 'Above Cutoff' : 'Below Cutoff'}
+                </span>
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap md:justify-end gap-5 sm:gap-6">
@@ -373,6 +389,13 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
                     <DifficultyBadge
                       difficulty={item.difficulty}
                       difficultyTier={item.difficultyTier}
+                    />
+                    <CutoffBadge
+                      questionCutoff={item.questionCutoff}
+                      difficultyLevel={item.difficultyLevel}
+                      cumulativeCutoff={item.cumulativeCutoff}
+                      totalCutoff={result.finalCutoff}
+                      cutoffPercent={result.cutoffPercent}
                     />
                     <span>
                       {metaLabel ? `${metaLabel} · ` : ''}

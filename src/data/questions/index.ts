@@ -8,10 +8,17 @@ import {
   type QuestionRecord,
 } from '../../types/quiz';
 import {
+  CAPF_CORRECT_MARKS,
   CAPF_MARKING_SCHEME_INFO,
+  CAPF_NEGATIVE_PENALTY,
   auditQuestionBank,
   buildSourceCounts,
+  round2,
 } from '../../lib/scoring';
+import {
+  annotateQuestionWithCutoff,
+  computeCutoffSummary,
+} from '../../lib/cutoffEngine';
 import { resolveNcertRefForQuestion } from '../../lib/ncertMapping';
 import { shuffleEntireQuestionBank } from '../../lib/optionShuffler';
 import { mapDifficultyToTier } from '../subjects';
@@ -135,7 +142,7 @@ export const ALL_VERIFIED_QUESTIONS: QuestionRecord[] = shuffleEntireQuestionBan
   ...POLITY_ECONOMY_QUESTIONS,
   ...HISTORY_QUESTIONS,
   ...GEOGRAPHY_QUESTIONS,
-]);
+]).map(annotateQuestionWithCutoff);
 
 const QUESTIONS_BY_SUBJECT_DAY = new Map<string, QuestionRecord[]>();
 const QUESTIONS_BY_SUBJECT = new Map<PaperOneSubjectSlug, QuestionRecord[]>();
@@ -273,6 +280,18 @@ export function getBankSummary(): BankSummaryResponse {
   const totalDays = 50 * PAPER_ONE_SUBJECT_SLUGS.length; // 250 subject-days
   const totalTargetSlots = totalDays * 20; // 5,000 questions
 
+  const bankCutoff = computeCutoffSummary(
+    ALL_VERIFIED_QUESTIONS,
+    CAPF_CORRECT_MARKS,
+    CAPF_NEGATIVE_PENALTY
+  );
+  const capfPerQuestionAvg =
+    ALL_VERIFIED_QUESTIONS.length > 0
+      ? round2(bankCutoff.finalCutoff / ALL_VERIFIED_QUESTIONS.length)
+      : 0;
+  const capfSessionCutoffAvg =
+    totalDays > 0 ? round2(bankCutoff.finalCutoff / totalDays) : 0;
+
   return {
     totalTargetSlots,
     totalDays,
@@ -285,11 +304,17 @@ export function getBankSummary(): BankSummaryResponse {
     bySourceClassification: buildSourceCounts(ALL_VERIFIED_QUESTIONS),
     byDifficulty,
     markingScheme: CAPF_MARKING_SCHEME_INFO,
+    cutoffSummary: {
+      byDifficultyLevel: bankCutoff.byDifficultyLevel,
+      capfSessionCutoffAvg,
+      capfPerQuestionAvg,
+      totalBankCutoff: bankCutoff.finalCutoff,
+    },
     auditSummary: {
       duplicateCount: auditReport.duplicateIds.length + auditReport.duplicateStems.length,
       invalidScopeCount: auditReport.invalidScopeIds.length,
       difficultyCurveValid: auditReport.difficultyCurveIssues.length === 0,
-      lastAuditedAt: '2026-12-06',
+      lastAuditedAt: '2026-12-20',
     },
   };
 }

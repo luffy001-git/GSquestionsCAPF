@@ -9,6 +9,7 @@ import type {
   SourceClassification,
 } from '../../types/quiz';
 import { shuffleEntireQuestionBank } from '../../lib/optionShuffler';
+import { annotateQuestionWithCutoff } from '../../lib/cutoffEngine';
 import { CDS_SENTENCE_IMPROVEMENTS, CDS_SPOTTING_ERRORS } from './cdsGrammarPart1';
 import { CDS_FILL_BLANKS, CDS_PARTS_OF_SPEECH } from './cdsGrammarPart2';
 import { CDS_ANTONYMS, CDS_SYNONYMS } from './cdsVocabPart1';
@@ -479,7 +480,7 @@ function buildAllCdsEnglishQuestions(): QuestionRecord[] {
     });
   }
 
-  return shuffleEntireQuestionBank(rawQuestions);
+  return shuffleEntireQuestionBank(rawQuestions).map(annotateQuestionWithCutoff);
 }
 
 export const CDS_ENGLISH_QUESTIONS: QuestionRecord[] = buildAllCdsEnglishQuestions();

@@ -9,7 +9,7 @@ import { SUBJECT_DAY_PLANS, SUBJECT_SHORT_CODES } from '../subjectCurricula';
 import { pickUnbiasedQuad } from '../../lib/optionShuffler';
 import type { SyllabusFact } from './types';
 
-const AUDIT_DATE = '2026-12-06';
+const AUDIT_DATE = '2026-12-20';
 const OPTION_KEYS: readonly OptionKey[] = ['A', 'B', 'C', 'D'];
 
 function normalizeStem(stem: string): string {
@@ -47,6 +47,11 @@ function difficultyForOrder(order: number): DifficultyLevel {
   if (order <= 12) return 'Standard';
   if (order <= 17) return 'Advanced';
   return 'Challenging';
+}
+
+function numericLevelForOrder(order: number): 4 | 5 {
+  // Upgraded analytical blueprint: 13/20 (65%) Level 4 Hard, 7/20 (35%) Level 5 Very Hard
+  return order <= 13 ? 4 : 5;
 }
 
 function buildOptionsFromList(
@@ -117,6 +122,47 @@ function pickPeerDistractors(
   return picked;
 }
 
+/**
+ * Picks same-category peer distractors whose statement length stays close to the
+ * target statement so answer length never acts as a giveaway cue.
+ */
+function pickLengthBalancedPeers(
+  target: SyllabusFact,
+  targetTextLen: number,
+  allFacts: readonly SyllabusFact[],
+  count: number,
+  rng: () => number,
+  distractorField: 'trueStatement' | 'falseStatement'
+): SyllabusFact[] {
+  const tier = (f: SyllabusFact): number =>
+    f.peerGroup === target.peerGroup ? 0 : f.subtopic === target.subtopic ? 1 : 2;
+
+  const candidates = allFacts
+    .filter((f) => f.id !== target.id)
+    .map((f) => ({
+      fact: f,
+      tier: tier(f),
+      lenDiff: Math.abs(f[distractorField].length - targetTextLen),
+      tie: rng(),
+    }))
+    .sort((a, b) => a.tier - b.tier || a.lenDiff - b.lenDiff || a.tie - b.tie);
+
+  const picked: SyllabusFact[] = [];
+  const seen = new Set<string>([target.entity.toLowerCase()]);
+  const seenText = new Set<string>();
+  for (const item of candidates) {
+    const entityKey = item.fact.entity.toLowerCase();
+    const textKey = item.fact[distractorField].toLowerCase();
+    if (!seen.has(entityKey) && !seenText.has(textKey)) {
+      seen.add(entityKey);
+      seenText.add(textKey);
+      picked.push(item.fact);
+      if (picked.length === count) return picked;
+    }
+  }
+  return picked;
+}
+
 function buildSourceRef(fact: SyllabusFact): string {
   if (fact.ncertRef.class.startsWith('Class ')) {
     return `NCERT ${fact.ncertRef.class} · ${fact.ncertRef.subject}`;
@@ -137,6 +183,7 @@ function makeCompiledRecord(
 ): QuestionRecord {
   const code = SUBJECT_SHORT_CODES[subject];
   const difficulty = difficultyForOrder(order);
+  const difficultyLevel = numericLevelForOrder(order);
   const sourceClassification =
     order % 3 === 0 ? 'Supplementary practice' : 'Frequently tested concept';
 
@@ -148,11 +195,13 @@ function makeCompiledRecord(
     subtopic: primaryFact.subtopic,
     topic: extraTopic ?? primaryFact.topic,
     difficulty,
+    difficultyLevel,
     difficultyTier: mapDifficultyToTier(difficulty),
     sourceClassification,
     sourceYear: null,
     pyqYear: null,
     sourceReference: buildSourceRef(primaryFact),
+    sourceRef: primaryFact.referenceText,
     verificationStatus: 'Verified',
     stem,
     options,
@@ -253,7 +302,7 @@ export function compileSubjectQuestionBank(params: {
     return [...deterministicShuffle(revFocus, rng), ...deterministicShuffle(others, rng)];
   }
 
-  // Question builders for each difficulty tier
+  // Question builders for each difficulty tier (upgraded: zero shallow 1-line recall!)
   function tryBuildBasic(
     day: number,
     order: number,
@@ -267,91 +316,96 @@ export function compileSubjectQuestionBank(params: {
       const target = pool[(i + variantOffset) % pool.length];
 
       if (mode === 0) {
-        // Direct NCERT identification (pick entity)
-        const stem = target.questionPrompt;
-        const norm = normalizeStem(stem);
-        if (usedStems.has(norm)) continue;
-        const distractors = pickPeerDistractors(target, facts, 3, rng, 'entity');
-        if (distractors.length < 3) continue;
-        const { options, correctOption } = buildOptionsFromList(
-          [target.entity, ...distractors.map((d) => d.entity)],
-          0,
-          rng
+        // Level 4 analytical single-statement verification (length-balanced peer false reversals)
+        const distractors = pickLengthBalancedPeers(
+          target,
+          target.trueStatement.length,
+          facts,
+          3,
+          rng,
+          'falseStatement'
         );
+        if (distractors.length < 3) continue;
+        const scopedStem =
+          variantOffset % 2 === 0
+            ? `With reference to ${target.subtopic} (${target.entity} and related concepts), which one of the following statements is correct?`
+            : `Evaluate the following propositions related to ${target.topic} (${target.entity}) and select the factually correct statement:`;
+        const norm = normalizeStem(scopedStem);
+        if (usedStems.has(norm)) continue;
+
+        const candidateOptions = [
+          target.trueStatement,
+          distractors[0].falseStatement,
+          distractors[1].falseStatement,
+          distractors[2].falseStatement,
+        ];
+        if (new Set(candidateOptions.map((o) => o.toLowerCase())).size < 4) continue;
+
+        const { options, correctOption } = buildOptionsFromList(candidateOptions, 0, rng);
         usedStems.add(norm);
+        const explanation = `Correct: ${target.explanation} Why the distractors fail: (1) ${distractors[0].trueStatement} (2) ${distractors[1].trueStatement} (3) ${distractors[2].trueStatement}`;
         return makeCompiledRecord(
           subject,
           day,
           order,
           target,
-          stem,
+          scopedStem,
           options,
           correctOption,
-          target.explanation
+          explanation
         );
       }
 
       if (mode === 1) {
-        // Reverse conceptual identification (pick accurate attribute)
-        const stem = `Which of the following most accurately describes ${target.entity}?`;
-        const norm = normalizeStem(stem);
-        if (usedStems.has(norm)) continue;
-        const distractors = pickPeerDistractors(target, facts, 3, rng, 'attribute');
-        if (distractors.length < 3) continue;
-        const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-        const { options, correctOption } = buildOptionsFromList(
-          [capitalize(target.attribute), ...distractors.map((d) => capitalize(d.attribute))],
-          0,
-          rng
+        // Level 4 exception / "NOT correct" analytical trap (3 verified truths vs 1 subtle length-balanced reversal)
+        const distractors = pickLengthBalancedPeers(
+          target,
+          target.falseStatement.length,
+          facts,
+          3,
+          rng,
+          'trueStatement'
         );
+        if (distractors.length < 3) continue;
+        const scopedStem =
+          variantOffset % 2 === 0
+            ? `With reference to ${target.subtopic} (${target.entity} and peer topics), which one of the following statements is NOT correct?`
+            : `Identify the statement that is factually INCORRECT regarding ${target.topic} (${target.entity}):`;
+        const norm = normalizeStem(scopedStem);
+        if (usedStems.has(norm)) continue;
+
+        const candidateOptions = [
+          target.falseStatement,
+          distractors[0].trueStatement,
+          distractors[1].trueStatement,
+          distractors[2].trueStatement,
+        ];
+        if (new Set(candidateOptions.map((o) => o.toLowerCase())).size < 4) continue;
+
+        const { options, correctOption } = buildOptionsFromList(candidateOptions, 0, rng);
         usedStems.add(norm);
+        const explanation = `Incorrect statement identified: ${target.trueStatement} (${target.explanation}) The other three statements are verified truths: ${distractors[0].entity}, ${distractors[1].entity}, and ${distractors[2].entity}.`;
         return makeCompiledRecord(
           subject,
           day,
           order,
           target,
-          stem,
+          scopedStem,
           options,
           correctOption,
-          target.explanation
+          explanation
         );
       }
 
-      // Single-statement truth identification (1 true statement + 3 plausible false statements)
-      const distractors = pickPeerDistractors(target, facts, 3, rng, 'entity');
-      if (distractors.length < 3) continue;
-      const stem =
-        variantOffset % 2 === 0
-          ? `With reference to ${target.subtopic}, which one of the following statements is correct?`
-          : `Identify the factually correct statement in the context of ${target.topic} and related CAPF Paper-I concepts:`;
-      // Make stem uniquely identifiable if same subtopic appears twice by referencing anchor set
-      const scopedStem = usedStems.has(normalizeStem(stem))
-        ? `Which one of the following statements regarding ${target.entity} and related ${target.subtopic} concepts is correct?`
-        : stem;
-      const norm = normalizeStem(scopedStem);
-      if (usedStems.has(norm)) continue;
-
-      const candidateOptions = [
-        target.trueStatement,
-        distractors[0].falseStatement,
-        distractors[1].falseStatement,
-        distractors[2].falseStatement,
-      ];
-      if (new Set(candidateOptions.map((o) => o.toLowerCase())).size < 4) continue;
-
-      const { options, correctOption } = buildOptionsFromList(candidateOptions, 0, rng);
-      usedStems.add(norm);
-      const explanation = `${target.explanation} The other three options contain common factual reversals: ${distractors[0].trueStatement}`;
-      return makeCompiledRecord(
-        subject,
+      // Mode 2: Level 4 two-statement cross-concept contrast (unbiased truth table A/B/C/D)
+      const builtTwo = tryBuildTwoStatement(
         day,
         order,
-        target,
-        scopedStem,
-        options,
-        correctOption,
-        explanation
+        pool,
+        rng,
+        variantOffset + i + 50
       );
+      if (builtTwo) return builtTwo;
     }
     return null;
   }

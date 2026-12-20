@@ -18,6 +18,13 @@ import {
   round2,
 } from './scoring';
 import { formatNcertChapterLabel, resolveNcertRefForQuestion } from './ncertMapping';
+import {
+  DIFFICULTY_CUTOFF_PARAMS,
+  deriveSourceRef,
+  getMarkingForQuestion,
+  getQuestionCutoff,
+  resolveQuestionDifficultyLevel,
+} from './cutoffEngine';
 
 const STUDY_EXTRAS_STORAGE_KEY = 'knowmetry_study_extras_v1';
 
@@ -282,6 +289,17 @@ export function aggregateMistakesAndBookmarks(
       submittedSubjectDays.has(`${normalizedSubj}::${q.day}`) || submittedQuestionIds.has(q.id);
     const ncertRef = resolveNcertRefForQuestion(q);
 
+    const difficultyLevel = resolveQuestionDifficultyLevel(q);
+    const { positiveMarks, negativePenalty } = getMarkingForQuestion(q);
+    const questionCutoff =
+      typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
+        ? q.questionCutoff
+        : getQuestionCutoff(difficultyLevel, positiveMarks, negativePenalty);
+    const cutoffWeight =
+      typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
+        ? q.cutoffWeight
+        : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+
     items.push({
       questionId: q.id,
       day: q.day,
@@ -292,6 +310,10 @@ export function aggregateMistakesAndBookmarks(
       topic: q.topic,
       difficulty: q.difficulty,
       difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
+      difficultyLevel,
+      questionCutoff,
+      cutoffWeight,
+      sourceRef: deriveSourceRef(q),
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,
@@ -365,6 +387,8 @@ export function gradeMistakesDrillSession(
   const newlyMasteredIds: string[] = [];
   const stillIncorrectIds: string[] = [];
 
+  let runningDrillCutoff = 0;
+
   const reviews: QuestionReviewItem[] = questions.map((q, idx) => {
     const rawSelected = answers[q.id];
     const selectedOption: OptionKey | null =
@@ -378,6 +402,16 @@ export function gradeMistakesDrillSession(
     const isCds = q.subject === 'cds-english' || q.examId === 'cds';
     const posMarks = isCds ? CDS_ENGLISH_CORRECT_MARKS : CAPF_CORRECT_MARKS;
     const negPenalty = isCds ? CDS_ENGLISH_NEGATIVE_PENALTY : CAPF_NEGATIVE_PENALTY;
+    const difficultyLevel = resolveQuestionDifficultyLevel(q);
+    const questionCutoff =
+      typeof q.questionCutoff === 'number' && Number.isFinite(q.questionCutoff)
+        ? q.questionCutoff
+        : getQuestionCutoff(difficultyLevel, posMarks, negPenalty);
+    const cutoffWeight =
+      typeof q.cutoffWeight === 'number' && Number.isFinite(q.cutoffWeight)
+        ? q.cutoffWeight
+        : DIFFICULTY_CUTOFF_PARAMS[difficultyLevel].a;
+    runningDrillCutoff = Number((runningDrillCutoff + questionCutoff).toFixed(2));
 
     let marksAwarded = CAPF_UNANSWERED_MARKS;
     if (isCorrect) {
@@ -401,6 +435,11 @@ export function gradeMistakesDrillSession(
       topic: q.topic,
       difficulty: q.difficulty,
       difficultyTier: q.difficultyTier ?? mapDifficultyToTier(q.difficulty),
+      difficultyLevel,
+      questionCutoff,
+      cutoffWeight,
+      cumulativeCutoff: runningDrillCutoff,
+      sourceRef: deriveSourceRef(q),
       sourceClassification: q.sourceClassification,
       sourceYear: q.sourceYear,
       pyqYear: q.pyqYear ?? q.sourceYear,

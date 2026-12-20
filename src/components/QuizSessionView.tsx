@@ -26,7 +26,7 @@ import type {
   StoredQuizAttempt,
 } from '../types/quiz';
 import { getSubjectMeta } from '../data/subjects';
-import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
+import { CutoffBadge, DifficultyBadge, SubjectBadge } from './QuestionBadges';
 import {
   PassagePane,
   QuestionStemRenderer,
@@ -34,6 +34,13 @@ import {
   formatQuestionMetadataLine,
 } from './QuestionStemRenderer';
 import { QuizReviewView } from './QuizReviewView';
+import { computeTestCutoffs } from '../lib/cutoffEngine';
+import {
+  CAPF_CORRECT_MARKS,
+  CAPF_NEGATIVE_PENALTY,
+  CDS_ENGLISH_CORRECT_MARKS,
+  CDS_ENGLISH_NEGATIVE_PENALTY,
+} from '../lib/scoring';
 
 import { shouldResetComponentForScope } from '../lib/sessionIsolation';
 
@@ -252,6 +259,16 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
 
   const unansweredCount = Math.max(0, questions.length - attemptedCount);
   const currentQuestion = questions[currentIndex] ?? null;
+  const sessionCutoffs = useMemo(
+    () =>
+      computeTestCutoffs(
+        questions,
+        isCdsEnglish ? CDS_ENGLISH_CORRECT_MARKS : CAPF_CORRECT_MARKS,
+        isCdsEnglish ? CDS_ENGLISH_NEGATIVE_PENALTY : CAPF_NEGATIVE_PENALTY
+      ),
+    [questions, isCdsEnglish]
+  );
+  const currentCutoffEntry = sessionCutoffs.perQuestion[currentIndex] ?? null;
   const hasPassage = Boolean(currentQuestion?.passageText);
   const currentFormatLabel = formatCdsFormatLabel(currentQuestion?.questionFormat);
 
@@ -850,6 +867,18 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                     difficulty={currentQuestion.difficulty}
                     difficultyTier={currentQuestion.difficultyTier}
                   />
+                  <CutoffBadge
+                    questionCutoff={
+                      currentQuestion.questionCutoff ?? currentCutoffEntry?.questionCutoff
+                    }
+                    difficultyLevel={
+                      currentQuestion.difficultyLevel ?? currentCutoffEntry?.difficulty
+                    }
+                    cumulativeCutoff={currentCutoffEntry?.cumulativeCutoffAtThisQuestion}
+                    totalCutoff={sessionCutoffs.totalCutoff}
+                    cutoffPercent={sessionCutoffs.cutoffPercent}
+                    gardenIsLight={gardenIsLight}
+                  />
                   <span
                     className={`text-[11px] sm:text-xs ${
                       gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
@@ -1185,6 +1214,30 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                     Q13–17 Advanced · Q18–20 Challenging
                   </p>
                 </>
+              )}
+              {questions.length > 0 && (
+                <div
+                  className={`pt-2.5 mt-2.5 border-t space-y-1 ${
+                    gardenIsLight ? 'border-[#E6E2DA]/70' : 'border-white/12'
+                  }`}
+                >
+                  <p
+                    className={`font-medium ${
+                      gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                    }`}
+                  >
+                    Dynamic Cutoff Engine
+                  </p>
+                  <p className="font-mono text-[11px] tabular-nums">
+                    At Q{currentIndex + 1}:{' '}
+                    {(currentCutoffEntry?.cumulativeCutoffAtThisQuestion ?? 0).toFixed(2)} /{' '}
+                    {sessionCutoffs.totalCutoff.toFixed(2)}
+                  </p>
+                  <p className="font-mono text-[11px] tabular-nums">
+                    Target: {sessionCutoffs.totalCutoff.toFixed(2)} / {sessionCutoffs.maxMarks} (
+                    {sessionCutoffs.cutoffPercent}%)
+                  </p>
+                </div>
               )}
             </div>
           </aside>

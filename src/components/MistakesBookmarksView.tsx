@@ -23,7 +23,7 @@ import { filterMistakeBookmarkItems, type MistakeFilterTab } from '../lib/mistak
 import { groupMistakeItemsByNcertChapter } from '../lib/ncertMapping';
 import { shuffleRuntimeRandom } from '../lib/optionShuffler';
 import { NcertRefBadge } from './NcertRefBadge';
-import { DifficultyBadge, SubjectBadge } from './QuestionBadges';
+import { CutoffBadge, DifficultyBadge, SubjectBadge } from './QuestionBadges';
 import {
   PassagePane,
   QuestionStemRenderer,
@@ -429,6 +429,10 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   <DifficultyBadge
                     difficulty={currentQ.difficulty}
                     difficultyTier={currentQ.difficultyTier}
+                  />
+                  <CutoffBadge
+                    questionCutoff={currentQ.questionCutoff}
+                    difficultyLevel={currentQ.difficultyLevel}
                   />
                   <span>
                     {formatCdsFormatLabel(currentQ.questionFormat) ?? currentQ.topic}
@@ -846,6 +850,11 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                     <DifficultyBadge
                       difficulty={rev.difficulty}
                       difficultyTier={rev.difficultyTier}
+                    />
+                    <CutoffBadge
+                      questionCutoff={rev.questionCutoff}
+                      difficultyLevel={rev.difficultyLevel}
+                      cumulativeCutoff={rev.cumulativeCutoff}
                     />
                     <span>{rev.topic}</span>
                   </div>
@@ -1270,6 +1279,10 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                   <DifficultyBadge
                     difficulty={item.difficulty}
                     difficultyTier={item.difficultyTier}
+                  />
+                  <CutoffBadge
+                    questionCutoff={item.questionCutoff}
+                    difficultyLevel={item.difficultyLevel}
                   />
                   <span>
                     {formatCdsFormatLabel(item.questionFormat) ?? item.topic}
