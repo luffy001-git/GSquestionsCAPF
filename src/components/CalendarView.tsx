@@ -735,19 +735,19 @@ export const CalendarView: React.FC<CalendarViewProps> = React.memo(({
               const status = summary?.status ?? 'Not started';
 
               let cardClasses = gardenIsLight
-                ? 'bg-[#FAF9F6]/76 border-[#E6E2DA]/90 backdrop-blur-[3px] hover:bg-[#FAF9F6]/92 hover:border-[#254D34]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.28)]'
-                : 'bg-[#171219]/80 border-white/15 backdrop-blur-[3px] hover:bg-[#221A26]/92 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
+                ? 'bg-[#FAF9F6]/86 md:bg-[#FAF9F6]/76 border-[#E6E2DA]/90 md:backdrop-blur-[3px] hover:bg-[#FAF9F6]/92 hover:border-[#254D34]/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.28)]'
+                : 'bg-[#171219]/88 md:bg-[#171219]/80 border-white/15 md:backdrop-blur-[3px] hover:bg-[#221A26]/92 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.10)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
               let statusTextClass = gardenIsLight ? 'text-[#5E5952]' : 'text-[#D8CCD0]';
 
               if (status === 'Completed') {
                 cardClasses = gardenIsLight
-                  ? 'bg-[#EBF2EC]/84 border-[#B8D0BC]/90 backdrop-blur-[3px] hover:bg-[#EBF2EC]/96 hover:border-[#254D34]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.3)]'
-                  : 'bg-[#14261C]/78 border-[#7FB692]/35 backdrop-blur-[3px] hover:bg-[#1A3325]/92 hover:border-[#A8DFBA]/55 shadow-[inset_0_1px_0_rgba(168,223,186,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
+                  ? 'bg-[#EBF2EC]/90 md:bg-[#EBF2EC]/84 border-[#B8D0BC]/90 md:backdrop-blur-[3px] hover:bg-[#EBF2EC]/96 hover:border-[#254D34]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(37,77,52,0.3)]'
+                  : 'bg-[#14261C]/86 md:bg-[#14261C]/78 border-[#7FB692]/35 md:backdrop-blur-[3px] hover:bg-[#1A3325]/92 hover:border-[#A8DFBA]/55 shadow-[inset_0_1px_0_rgba(168,223,186,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
                 statusTextClass = gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]';
               } else if (status === 'In progress') {
                 cardClasses = gardenIsLight
-                  ? 'bg-[#F1EEF6]/84 border-[#CFC5E3]/90 backdrop-blur-[3px] hover:bg-[#F1EEF6]/96 hover:border-[#4A3966]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(74,57,102,0.28)]'
-                  : 'bg-[#211A30]/78 border-[#BDA5E3]/35 backdrop-blur-[3px] hover:bg-[#2B223D]/92 hover:border-[#D4C0F2]/55 shadow-[inset_0_1px_0_rgba(212,192,242,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
+                  ? 'bg-[#F1EEF6]/90 md:bg-[#F1EEF6]/84 border-[#CFC5E3]/90 md:backdrop-blur-[3px] hover:bg-[#F1EEF6]/96 hover:border-[#4A3966]/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.75)] hover:shadow-[0_12px_28px_-16px_rgba(74,57,102,0.28)]'
+                  : 'bg-[#211A30]/86 md:bg-[#211A30]/78 border-[#BDA5E3]/35 md:backdrop-blur-[3px] hover:bg-[#2B223D]/92 hover:border-[#D4C0F2]/55 shadow-[inset_0_1px_0_rgba(212,192,242,0.14)] hover:shadow-[0_14px_30px_-14px_rgba(0,0,0,0.68)]';
                 statusTextClass = gardenIsLight ? 'text-[#4A3966]' : 'text-[#DFCCF7]';
               }
 

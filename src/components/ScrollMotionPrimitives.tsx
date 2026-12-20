@@ -94,10 +94,8 @@ export const ScrollToTopCompass: React.FC<ScrollToTopCompassProps> = ({
           transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
           whileHover={{ y: -2, scale: 1.04 }}
           whileTap={{ scale: 0.95 }}
-          className={`fixed bottom-[calc(max(10px,env(safe-area-inset-bottom))+68px)] md:bottom-7 right-4 sm:right-6 z-20 h-11 w-11 rounded-full flex items-center justify-center cursor-pointer backdrop-blur-md shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${
-            gardenIsLight
-              ? 'bg-[#FAF9F6]/88 text-[#23211E] border border-[#E6E2DA]'
-              : 'bg-[#171219]/84 text-[#FAF3F4] border border-white/18'
+          className={`fixed bottom-[calc(max(10px,env(safe-area-inset-bottom))+68px)] md:bottom-7 right-4 sm:right-6 z-20 h-11 w-11 rounded-full flex items-center justify-center cursor-pointer apple-glass-orb focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#254D34] ${
+            gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
           }`}
         >
           <svg
@@ -205,10 +203,10 @@ export const ScrollReveal: React.FC<ScrollRevealProps> = ({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: yOffset, scale: 0.99 }}
+      initial={{ opacity: 0.96, y: Math.min(10, yOffset), scale: 0.995 }}
       whileInView={{ opacity: 1, y: 0, scale: 1 }}
-      viewport={{ once: true, amount: 0.05, margin: '0px 0px -16px 0px' }}
-      transition={{ duration: 0.42, delay, ease: EDITORIAL_EASE }}
+      viewport={{ once: true, amount: 0.02, margin: '0px 0px 0px 0px' }}
+      transition={{ duration: 0.28, delay: Math.min(0.06, delay), ease: EDITORIAL_EASE }}
       className={className}
     >
       {children}
@@ -464,10 +462,10 @@ export const ScrollCardStaggerItem: React.FC<ScrollCardStaggerItemProps> = ({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 18, scale: 0.975 }}
+      initial={{ opacity: 1, y: 12, scale: 0.988 }}
       whileInView={{ opacity: 1, y: 0, scale: 1 }}
-      viewport={{ once: true, amount: 0.04, margin: '0px 0px 24px 0px' }}
-      transition={{ duration: 0.38, delay, ease: EDITORIAL_EASE }}
+      viewport={{ once: true, amount: 0.01, margin: '80px 0px 120px 0px' }}
+      transition={{ duration: 0.24, delay: Math.min(0.06, delay), ease: EDITORIAL_EASE }}
       whileHover={{ y: -3 }}
       whileTap={{ scale: 0.985 }}
       className={`h-full will-change-transform ${className}`}

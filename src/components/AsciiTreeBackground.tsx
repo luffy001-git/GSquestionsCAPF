@@ -957,24 +957,32 @@ const AsciiTreeBackgroundImpl: React.FC<AsciiTreeBackgroundProps> = ({
   const theme = GARDEN_THEMES[preset?.theme ?? 'sakura'] ?? GARDEN_THEMES.sakura;
 
   return (
-    <div
-      aria-hidden="true"
-      className="fixed inset-0 z-0 pointer-events-none overflow-hidden"
-      style={{ backgroundColor: theme.bg }}
-    >
-      <canvas ref={canvasRef} className="block w-full h-full" />
+    <>
+      {/* Overscanned solid backing prevents blank gaps while mobile URL bars expand/collapse */}
       <div
-        className={`absolute inset-0 transition-opacity duration-500 ${
-          subdued
-            ? theme.isLight
-              ? 'bg-[#FAF9F6]/55 opacity-100'
-              : 'bg-[#141016]/52 opacity-100'
-            : theme.isLight
-              ? 'bg-[#FAF9F6]/16 opacity-100'
-              : 'bg-[#120e14]/14 opacity-100'
-        }`}
+        aria-hidden="true"
+        className="fixed -inset-y-32 inset-x-0 z-0 pointer-events-none [transform:translate3d(0,0,0)]"
+        style={{ backgroundColor: theme.bg }}
       />
-    </div>
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-0 pointer-events-none overflow-hidden [transform:translate3d(0,0,0)] will-change-transform"
+        style={{ backgroundColor: theme.bg }}
+      >
+        <canvas ref={canvasRef} className="block w-full h-full [transform:translate3d(0,0,0)]" />
+        <div
+          className={`absolute inset-0 transition-opacity duration-500 ${
+            subdued
+              ? theme.isLight
+                ? 'bg-[#FAF9F6]/55 opacity-100'
+                : 'bg-[#141016]/52 opacity-100'
+              : theme.isLight
+                ? 'bg-[#FAF9F6]/16 opacity-100'
+                : 'bg-[#120e14]/14 opacity-100'
+          }`}
+        />
+      </div>
+    </>
   );
 };
 
