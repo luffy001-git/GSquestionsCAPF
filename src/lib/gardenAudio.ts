@@ -1,6 +1,16 @@
 import type { GardenAudioScale } from './asciiGarden';
 
-export const BACKGROUND_MUSIC_URL = '/audio/calm-garden.mp3';
+export function resolveGardenAudioUrl(baseUrl?: string): string {
+  const raw = (baseUrl ?? '/').trim();
+  const withLeading = raw ? (raw.startsWith('/') ? raw : `/${raw}`) : '/';
+  const collapsed = withLeading.replace(/\/+/g, '/');
+  const withTrailing = collapsed.endsWith('/') ? collapsed : `${collapsed}/`;
+  return `${withTrailing}audio/calm-garden.mp3`;
+}
+
+export const BACKGROUND_MUSIC_URL = resolveGardenAudioUrl(
+  import.meta.env?.BASE_URL ?? '/'
+);
 
 export const BACKGROUND_MUSIC_TARGET_VOLUME = 0.45;
 export const BACKGROUND_MUSIC_FADE_IN_MS = 900;

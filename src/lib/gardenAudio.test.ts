@@ -5,10 +5,17 @@ import {
   BACKGROUND_MUSIC_URL,
   GardenSoundEngine,
   computeFadeStep,
+  resolveGardenAudioUrl,
 } from './gardenAudio';
 
 test('background music points directly to the uploaded local instrumental MP3 with gentle target volume', () => {
   assert.equal(BACKGROUND_MUSIC_URL, '/audio/calm-garden.mp3');
+  assert.equal(resolveGardenAudioUrl('/'), '/audio/calm-garden.mp3');
+  assert.equal(resolveGardenAudioUrl('/Knowmetry/'), '/Knowmetry/audio/calm-garden.mp3');
+  assert.equal(resolveGardenAudioUrl('/Knowmetry'), '/Knowmetry/audio/calm-garden.mp3');
+  assert.equal(resolveGardenAudioUrl('Knowmetry/'), '/Knowmetry/audio/calm-garden.mp3');
+  assert.equal(resolveGardenAudioUrl('//'), '/audio/calm-garden.mp3');
+  assert.equal(resolveGardenAudioUrl(''), '/audio/calm-garden.mp3');
   assert.ok(BACKGROUND_MUSIC_TARGET_VOLUME > 0 && BACKGROUND_MUSIC_TARGET_VOLUME <= 0.6);
 });
 
