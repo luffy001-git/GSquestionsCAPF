@@ -156,7 +156,14 @@ export function gradeSession(
   gradedAtIso: string = new Date().toISOString(),
   options?: GradeSessionOptions
 ): GradedQuizResult {
-  const sorted = [...questions].sort((a, b) => a.order - b.order);
+  const seenIds = new Set<string>();
+  const sorted = [...questions]
+    .filter((q) => {
+      if (!q || !q.id || seenIds.has(q.id)) return false;
+      seenIds.add(q.id);
+      return true;
+    })
+    .sort((a, b) => a.order - b.order);
   const isCdsEnglish =
     options?.examId === 'cds' ||
     options?.practiceSubject === 'cds-english' ||
@@ -189,7 +196,9 @@ export function gradeSession(
   >();
 
   const reviews: QuestionReviewItem[] = sorted.map((q, idx) => {
-    const rawSelected = answers[q.id];
+    const rawSelected = Object.prototype.hasOwnProperty.call(answers, q.id)
+      ? answers[q.id]
+      : null;
     const selectedOption: OptionKey | null =
       rawSelected === 'A' || rawSelected === 'B' || rawSelected === 'C' || rawSelected === 'D'
         ? rawSelected
@@ -385,6 +394,7 @@ export function calculateCurrentStreak(
   if (uniqueSorted.length === 0) return 0;
 
   const todayKey = toUtcDateKey(todayIso);
+  if (!todayKey) return 0;
   const todayDate = new Date(`${todayKey}T00:00:00.000Z`);
   const yesterdayDate = new Date(todayDate.getTime() - 86_400_000);
   const yesterdayKey = yesterdayDate.toISOString().slice(0, 10);
@@ -398,6 +408,7 @@ export function calculateCurrentStreak(
 
   for (let i = 1; i < uniqueSorted.length; i += 1) {
     const currTime = new Date(`${uniqueSorted[i]}T00:00:00.000Z`).getTime();
+    if (!Number.isFinite(currTime)) continue;
     const diffDays = Math.round((prevTime - currTime) / 86_400_000);
     if (diffDays === 1) {
       streak += 1;
@@ -410,7 +421,32 @@ export function calculateCurrentStreak(
   return streak;
 }
 
-function resolveAttemptSubject(att: StoredQuizAttempt): PracticeTrackSlug {
+export function parseTimestampMs(raw: string | null | undefined): number {
+  if (typeof raw !== 'string' || !raw.trim()) return Number.NaN;
+  const ms = new Date(raw).getTime();
+  return Number.isFinite(ms) ? ms : Number.NaN;
+}
+
+export function compareAttemptsChronologically(
+  a: { submittedAt?: string | null; attemptNumber?: number },
+  b: { submittedAt?: string | null; attemptNumber?: number }
+): number {
+  const ta = parseTimestampMs(a.submittedAt);
+  const tb = parseTimestampMs(b.submittedAt);
+  const aValid = Number.isFinite(ta);
+  const bValid = Number.isFinite(tb);
+  if (aValid && bValid && ta !== tb) return ta - tb;
+  if (aValid !== bValid) return aValid ? 1 : -1;
+  return (a.attemptNumber ?? 0) - (b.attemptNumber ?? 0);
+}
+
+function finiteNonNegInt(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : 0;
+}
+
+export function resolveAttemptSubject(att: StoredQuizAttempt): PracticeTrackSlug {
   if (att.practiceSubject && isPracticeTrackSlug(att.practiceSubject)) {
     return att.practiceSubject;
   }
@@ -422,6 +458,9 @@ function resolveAttemptSubject(att: StoredQuizAttempt): PracticeTrackSlug {
   }
   if (att.subjectBreakdown && att.subjectBreakdown.length === 1) {
     return normalizePracticeTrackSlug(String(att.subjectBreakdown[0].subject));
+  }
+  if (att.examId === 'cds') {
+    return 'cds-english';
   }
   return 'general-science';
 }
@@ -439,9 +478,7 @@ export function computeUserProgress(
     return isCds ? subj === 'cds-english' : subj !== 'cds-english';
   });
 
-  const sortedAttempts = [...scopedAttempts].sort(
-    (a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
-  );
+  const sortedAttempts = [...scopedAttempts].sort(compareAttemptsChronologically);
 
   let totalQuestionsAttempted = 0;
   let totalCorrect = 0;
@@ -461,11 +498,21 @@ export function computeUserProgress(
   const studyDateKeys: string[] = [];
 
   for (const att of sortedAttempts) {
-    totalQuestionsAttempted += att.attemptedCount;
-    totalCorrect += att.correctCount;
-    totalIncorrect += att.incorrectCount;
-    totalUnanswered += att.unansweredCount;
-    totalScoreSum += att.score;
+    const safeCorrect = finiteNonNegInt(att.correctCount);
+    const safeIncorrect = finiteNonNegInt(att.incorrectCount);
+    const safeUnanswered = finiteNonNegInt(att.unansweredCount);
+    const safeAttempted = safeCorrect + safeIncorrect;
+    const safeTotal = Math.max(
+      finiteNonNegInt(att.totalQuestions),
+      safeAttempted + safeUnanswered
+    );
+    const safeScore = typeof att.score === 'number' && Number.isFinite(att.score) ? att.score : 0;
+
+    totalQuestionsAttempted += safeAttempted;
+    totalCorrect += safeCorrect;
+    totalIncorrect += safeIncorrect;
+    totalUnanswered += safeUnanswered;
+    totalScoreSum += safeScore;
 
     const dk = toUtcDateKey(att.submittedAt);
     if (dk) studyDateKeys.push(dk);
@@ -478,25 +525,59 @@ export function computeUserProgress(
       attemptsBySubjectDay.set(key, list);
     }
 
-    for (const sb of att.subjectBreakdown ?? []) {
-      const normalizedSubject = normalizePracticeTrackSlug(String(sb.subject));
-      const existing = subjectAgg.get(normalizedSubject) ?? {
+    const breakdownEntries = Array.isArray(att.subjectBreakdown) ? att.subjectBreakdown : [];
+    const breakdownTotal = breakdownEntries.reduce(
+      (sum, sb) => sum + finiteNonNegInt(sb?.total),
+      0
+    );
+    const breakdownMatches =
+      breakdownEntries.length > 0 &&
+      breakdownTotal === safeTotal &&
+      breakdownEntries.reduce((sum, sb) => sum + finiteNonNegInt(sb?.correct), 0) ===
+        safeCorrect &&
+      breakdownEntries.reduce((sum, sb) => sum + finiteNonNegInt(sb?.incorrect), 0) ===
+        safeIncorrect;
+
+    if (breakdownMatches) {
+      for (const sb of breakdownEntries) {
+        const normalizedSubject = normalizePracticeTrackSlug(String(sb.subject));
+        const sbCorrect = finiteNonNegInt(sb.correct);
+        const sbIncorrect = finiteNonNegInt(sb.incorrect);
+        const sbUnanswered = finiteNonNegInt(sb.unanswered);
+        const existing = subjectAgg.get(normalizedSubject) ?? {
+          total: 0,
+          attempted: 0,
+          correct: 0,
+          incorrect: 0,
+          unanswered: 0,
+        };
+        existing.total += Math.max(finiteNonNegInt(sb.total), sbCorrect + sbIncorrect + sbUnanswered);
+        existing.attempted += sbCorrect + sbIncorrect;
+        existing.correct += sbCorrect;
+        existing.incorrect += sbIncorrect;
+        existing.unanswered += sbUnanswered;
+        subjectAgg.set(normalizedSubject, existing);
+      }
+    } else {
+      const existing = subjectAgg.get(resolvedSubject) ?? {
         total: 0,
         attempted: 0,
         correct: 0,
         incorrect: 0,
         unanswered: 0,
       };
-      existing.total += sb.total;
-      existing.attempted += sb.attempted;
-      existing.correct += sb.correct;
-      existing.incorrect += sb.incorrect;
-      existing.unanswered += sb.unanswered;
-      subjectAgg.set(normalizedSubject, existing);
+      existing.total += safeTotal;
+      existing.attempted += safeAttempted;
+      existing.correct += safeCorrect;
+      existing.incorrect += safeIncorrect;
+      existing.unanswered += safeUnanswered;
+      subjectAgg.set(resolvedSubject, existing);
     }
 
     for (const tb of att.topicBreakdown ?? []) {
       const normalizedSubject = normalizePracticeTrackSlug(String(tb.subject));
+      const tbCorrect = finiteNonNegInt(tb.correct);
+      const tbIncorrect = finiteNonNegInt(tb.incorrect);
       const key = `${normalizedSubject}::${tb.topic}`;
       const existing = topicAgg.get(key) ?? {
         subject: normalizedSubject,
@@ -505,9 +586,9 @@ export function computeUserProgress(
         correct: 0,
         incorrect: 0,
       };
-      existing.attempted += tb.attempted;
-      existing.correct += tb.correct;
-      existing.incorrect += tb.incorrect;
+      existing.attempted += Math.max(finiteNonNegInt(tb.attempted), tbCorrect + tbIncorrect);
+      existing.correct += tbCorrect;
+      existing.incorrect += tbIncorrect;
       topicAgg.set(key, existing);
     }
   }

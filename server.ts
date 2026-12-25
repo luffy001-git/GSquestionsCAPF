@@ -33,9 +33,18 @@ import {
   type PaperTelemetryReport,
 } from './src/lib/behavioralTelemetry';
 import {
+  buildCompetitionMockQuestions,
+  getExamCatalogEntry,
+  getExamCatalogWithPoolCounts,
+  gradeCompetitionMockSession,
+} from './src/data/examCatalog';
+import {
   AuditLogQuerySchema,
   CdsGradePayloadSchema,
   CdsReviewPayloadSchema,
+  CompetitionExamSlugSchema,
+  CompetitionMockGradePayloadSchema,
+  CompetitionMockQuerySchema,
   DayParamSchema,
   GardenPresetQuerySchema,
   GradePayloadSchema,
@@ -129,10 +138,10 @@ async function createServer() {
   });
 
   const windowMs = Math.max(10_000, Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000);
-  const readMax = Math.max(10, Number(process.env.RATE_LIMIT_MAX_REQUESTS) || 60);
+  const readMax = Math.max(20, Number(process.env.RATE_LIMIT_MAX_REQUESTS) || 240);
   const quizWriteMax = Math.max(
-    5,
-    Math.min(readMax, Number(process.env.QUIZ_RATE_LIMIT_MAX_REQUESTS) || 20)
+    10,
+    Math.min(readMax, Number(process.env.QUIZ_RATE_LIMIT_MAX_REQUESTS) || 60)
   );
   const readRateLimiter = new SlidingWindowRateLimiter({
     windowMs,
@@ -164,6 +173,109 @@ async function createServer() {
       res.status(500).json({ error: 'Unable to load question bank summary.' });
     }
   });
+
+  // 1b. Multi-Exam Competition Catalog (live question pool counts per exam)
+  app.get('/api/exams/catalog', (_req: Request, res: Response) => {
+    try {
+      res.json({
+        exams: getExamCatalogWithPoolCounts(COMBINED_PLATFORM_QUESTIONS),
+        totalVerifiedQuestions: COMBINED_PLATFORM_QUESTIONS.length,
+      });
+    } catch {
+      res.status(500).json({ error: 'Unable to load exam catalog.' });
+    }
+  });
+
+  // 1c. Competition Exam Mock Session (stripped of correctOption & explanation)
+  app.get('/api/exams/:slug/mock', (req: Request, res: Response) => {
+    const parsedSlug = CompetitionExamSlugSchema.safeParse(req.params.slug);
+    if (!parsedSlug.success) {
+      return res.status(400).json({ error: 'Invalid competition exam identifier.' });
+    }
+    const parsedQuery = CompetitionMockQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      return res.status(400).json({ error: 'Invalid mock session parameters.' });
+    }
+    const exam = getExamCatalogEntry(parsedSlug.data);
+    if (!exam) {
+      return res.status(404).json({ error: 'Competition exam not found.' });
+    }
+    const seed = parsedQuery.data.seed ?? Math.floor(100000 + Math.random() * 899999);
+    const questions = buildCompetitionMockQuestions(
+      exam,
+      COMBINED_PLATFORM_QUESTIONS,
+      seed,
+      parsedQuery.data.count
+    );
+    return res.json({
+      exam,
+      seed,
+      questions: questions.map(stripQuestionForClient),
+    });
+  });
+
+  // 1d. Authoritative Competition Mock Grading (exam-specific marking scheme + telemetry)
+  app.post(
+    '/api/exams/:slug/grade',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'competition-mock-grade'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+      const parsedSlug = CompetitionExamSlugSchema.safeParse(req.params.slug);
+      if (!parsedSlug.success) {
+        return res.status(400).json({ error: 'Invalid competition exam identifier.' });
+      }
+      const exam = getExamCatalogEntry(parsedSlug.data);
+      if (!exam) {
+        return res.status(404).json({ error: 'Competition exam not found.' });
+      }
+      const parsedBody = CompetitionMockGradePayloadSchema.safeParse(req.body);
+      if (!parsedBody.success) {
+        return res.status(400).json({ error: 'Invalid mock submission payload.' });
+      }
+
+      const { questionIds, answers, telemetry: rawTelemetry } = parsedBody.data;
+      const questionMap = new Map(COMBINED_PLATFORM_QUESTIONS.map((q) => [q.id, q]));
+      const allowedSubjects = new Set<string>(exam.subjects);
+      const seen = new Set<string>();
+      const matched: QuestionRecord[] = [];
+      for (const id of questionIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const found = questionMap.get(id);
+        if (found && allowedSubjects.has(found.subject)) {
+          matched.push(found);
+        }
+      }
+      if (matched.length === 0) {
+        return res.status(404).json({ error: 'No verified questions matched this exam mock.' });
+      }
+
+      const sanitizedAnswers = sanitizeAnswersForQuestions(matched, answers);
+      const nowIso = new Date().toISOString();
+      const baseGraded = gradeCompetitionMockSession(exam, matched, sanitizedAnswers, nowIso);
+      const verifiedTelemetry = rawTelemetry
+        ? computeAuthoritativePaperTelemetry(
+            matched,
+            rawTelemetry as Partial<PaperTelemetryReport>,
+            sanitizedAnswers,
+            nowIso
+          )
+        : undefined;
+      const graded = verifiedTelemetry
+        ? attachTelemetryToGradedResult(baseGraded, verifiedTelemetry)
+        : baseGraded;
+
+      return res.json({
+        verifiedByServer: true,
+        authenticatedUid: authResult.uid,
+        exam,
+        result: graded,
+      });
+    }
+  );
 
   // 2. All 50 Daily Curriculum Sessions (accepts optional ?subject=<slug>)
   app.get('/api/sessions', (req: Request, res: Response) => {
@@ -395,7 +507,13 @@ async function createServer() {
         const questionMap = new Map(ALL_VERIFIED_QUESTIONS.map((q) => [q.id, q]));
         let questions: QuestionRecord[] = [];
         if (questionIds && questionIds.length > 0) {
+          const seen = new Set<string>();
           questions = questionIds
+            .filter((id) => {
+              if (seen.has(id)) return false;
+              seen.add(id);
+              return true;
+            })
             .map((id) => questionMap.get(id))
             .filter((q): q is QuestionRecord => Boolean(q));
         } else if (practiceSubject && practiceSubject !== 'cds-english') {

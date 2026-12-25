@@ -117,6 +117,29 @@ export function loadLocalStudyData(): LocalStudyPayload {
             : extractSubjectFromDocId(safeId, att.subjectBreakdown);
         const safeSessionLabel =
           typeof att.sessionLabel === 'string' ? att.sessionLabel.slice(0, 80) : undefined;
+        const rawTotal =
+          typeof att.totalQuestions === 'number' &&
+          Number.isFinite(att.totalQuestions) &&
+          att.totalQuestions >= 1 &&
+          att.totalQuestions <= 20
+            ? Math.trunc(att.totalQuestions)
+            : 20;
+        const safeCorrect =
+          typeof att.correctCount === 'number' &&
+          Number.isFinite(att.correctCount) &&
+          att.correctCount >= 0 &&
+          att.correctCount <= rawTotal
+            ? Math.trunc(att.correctCount)
+            : 0;
+        const safeIncorrect =
+          typeof att.incorrectCount === 'number' &&
+          Number.isFinite(att.incorrectCount) &&
+          att.incorrectCount >= 0 &&
+          att.incorrectCount <= Math.max(0, rawTotal - safeCorrect)
+            ? Math.trunc(att.incorrectCount)
+            : 0;
+        const safeAttempted = safeCorrect + safeIncorrect;
+        const safeUnanswered = Math.max(0, rawTotal - safeAttempted);
         cleanAttempts.push({
           id: safeId,
           userId: typeof att.userId === 'string' ? att.userId.slice(0, 128) : 'local-learner',
@@ -125,29 +148,16 @@ export function loadLocalStudyData(): LocalStudyPayload {
           practiceSubject: safePracticeSubject,
           ...(safeSessionLabel ? { sessionLabel: safeSessionLabel } : {}),
           attemptNumber:
-            typeof att.attemptNumber === 'number' && att.attemptNumber >= 1
+            typeof att.attemptNumber === 'number' &&
+            Number.isFinite(att.attemptNumber) &&
+            att.attemptNumber >= 1
               ? Math.min(500, Math.trunc(att.attemptNumber))
               : 1,
-          totalQuestions:
-            typeof att.totalQuestions === 'number' && att.totalQuestions >= 1 && att.totalQuestions <= 20
-              ? Math.trunc(att.totalQuestions)
-              : 20,
-          attemptedCount:
-            typeof att.attemptedCount === 'number' && att.attemptedCount >= 0 && att.attemptedCount <= 20
-              ? Math.trunc(att.attemptedCount)
-              : 0,
-          correctCount:
-            typeof att.correctCount === 'number' && att.correctCount >= 0 && att.correctCount <= 20
-              ? Math.trunc(att.correctCount)
-              : 0,
-          incorrectCount:
-            typeof att.incorrectCount === 'number' && att.incorrectCount >= 0 && att.incorrectCount <= 20
-              ? Math.trunc(att.incorrectCount)
-              : 0,
-          unansweredCount:
-            typeof att.unansweredCount === 'number' && att.unansweredCount >= 0 && att.unansweredCount <= 20
-              ? Math.trunc(att.unansweredCount)
-              : 0,
+          totalQuestions: rawTotal,
+          attemptedCount: safeAttempted,
+          correctCount: safeCorrect,
+          incorrectCount: safeIncorrect,
+          unansweredCount: safeUnanswered,
           score: att.score,
           maxScore:
             typeof att.maxScore === 'number' && att.maxScore >= 1 && att.maxScore <= 40
@@ -201,16 +211,37 @@ export function clearLocalStudyData(): void {
   }
 }
 
+const VALID_ANSWER_KEY_REGEX = /^[A-Z0-9-]{3,40}$/;
+
 function sanitizeAnswersMap(
   answers: Record<string, OptionKey | null | undefined>
 ): Record<string, OptionKey> {
   const clean: Record<string, OptionKey> = {};
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return clean;
   for (const [k, v] of Object.entries(answers)) {
-    if ((v === 'A' || v === 'B' || v === 'C' || v === 'D') && k.length <= 40) {
+    if (
+      k === '__proto__' ||
+      k === 'constructor' ||
+      k === 'prototype' ||
+      !VALID_ANSWER_KEY_REGEX.test(k)
+    ) {
+      continue;
+    }
+    if (v === 'A' || v === 'B' || v === 'C' || v === 'D') {
       clean[k] = v;
     }
   }
   return clean;
+}
+
+function finiteBoundedInt(raw: unknown, min: number, max: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(raw)));
+}
+
+function finiteBoundedNum(raw: unknown, min: number, max: number, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, raw));
 }
 
 function sanitizePaperTelemetry(raw: unknown): PaperTelemetryReport | undefined {
@@ -594,8 +625,13 @@ export function subscribeUserFirestoreData(
           nextDrafts[sessionKey] = {
             day: d.day,
             subject,
-            answers: (d.answers ?? {}) as Record<string, OptionKey | null>,
-            currentIndex: typeof d.currentIndex === 'number' ? d.currentIndex : 0,
+            answers: sanitizeAnswersMap(
+              (d.answers && typeof d.answers === 'object' ? d.answers : {}) as Record<
+                string,
+                OptionKey | null
+              >
+            ),
+            currentIndex: finiteBoundedInt(d.currentIndex, 0, 19, 0),
             startedAt: typeof d.startedAt === 'string' ? d.startedAt : new Date().toISOString(),
             updatedAt:
               d.updatedAt && typeof d.updatedAt.toDate === 'function'
@@ -622,40 +658,57 @@ export function subscribeUserFirestoreData(
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
         const subject = extractSubjectFromDocId(docSnap.id, d.subjectBreakdown);
-        const scoreVal = Number(d.score ?? 0);
-        const totalQ = Number(d.totalQuestions ?? 20);
+        const scoreVal = finiteBoundedNum(d.score, -20, 40, 0);
+        const totalQ = finiteBoundedInt(d.totalQuestions, 1, 20, 20);
+        const safeCorrect = finiteBoundedInt(d.correctCount, 0, totalQ, 0);
+        const safeIncorrect = finiteBoundedInt(d.incorrectCount, 0, Math.max(0, totalQ - safeCorrect), 0);
+        const safeAttempted = safeCorrect + safeIncorrect;
+        const safeUnanswered = Math.max(0, totalQ - safeAttempted);
+        const computedAcc =
+          safeAttempted > 0 ? Math.round((safeCorrect / safeAttempted) * 10000) / 100 : 0;
         const isCds = subject === 'cds-english';
         nextAttempts.push({
           id: docSnap.id,
           userId: String(d.userId ?? uid),
-          day: Number(d.day ?? 1),
+          day: finiteBoundedInt(d.day, 1, 50, 1),
           examId: isCds ? 'cds' : 'capf',
           practiceSubject: subject,
-          attemptNumber: Number(d.attemptNumber ?? 1),
+          attemptNumber: finiteBoundedInt(d.attemptNumber, 1, 500, 1),
           totalQuestions: totalQ,
-          attemptedCount: Number(d.attemptedCount ?? 0),
-          correctCount: Number(d.correctCount ?? 0),
-          incorrectCount: Number(d.incorrectCount ?? 0),
-          unansweredCount: Number(d.unansweredCount ?? 0),
+          attemptedCount: safeAttempted,
+          correctCount: safeCorrect,
+          incorrectCount: safeIncorrect,
+          unansweredCount: safeUnanswered,
           score: scoreVal,
-          maxScore: Number(d.maxScore ?? (isCds ? 16.67 : 40)),
+          maxScore: finiteBoundedNum(d.maxScore, 1, 40, isCds ? 16.67 : 40),
           ...(isCds && totalQ > 0
             ? {
                 projectedPaperScore: Math.round(scoreVal * (120 / totalQ) * 100) / 100,
                 projectedMaxScore: 100,
               }
             : {}),
-          accuracyPct: Number(d.accuracyPct ?? 0),
-          answers: (d.answers ?? {}) as Record<string, OptionKey | null>,
+          accuracyPct: finiteBoundedNum(d.accuracyPct, 0, 100, computedAcc),
+          answers: sanitizeAnswersMap(
+            (d.answers && typeof d.answers === 'object' ? d.answers : {}) as Record<
+              string,
+              OptionKey | null
+            >
+          ),
           subjectBreakdown: Array.isArray(d.subjectBreakdown) ? d.subjectBreakdown : [],
           topicBreakdown: Array.isArray(d.topicBreakdown) ? d.topicBreakdown : [],
           submittedAt:
             typeof d.submittedAt === 'string' ? d.submittedAt : new Date().toISOString(),
         });
       });
-      nextAttempts.sort(
-        (a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
-      );
+      nextAttempts.sort((a, b) => {
+        const ta = new Date(a.submittedAt).getTime();
+        const tb = new Date(b.submittedAt).getTime();
+        const aValid = Number.isFinite(ta);
+        const bValid = Number.isFinite(tb);
+        if (aValid && bValid && ta !== tb) return ta - tb;
+        if (aValid !== bValid) return aValid ? 1 : -1;
+        return a.attemptNumber - b.attemptNumber;
+      });
       callbacks.onAttempts(nextAttempts);
     },
     (error) => {

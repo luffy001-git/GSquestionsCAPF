@@ -132,6 +132,7 @@ service cloud.firestore {
         && data.unansweredCount is int
         && data.unansweredCount >= 0
         && data.unansweredCount <= data.totalQuestions
+        && (data.correctCount + data.incorrectCount) == data.attemptedCount
         && (data.correctCount + data.incorrectCount + data.unansweredCount) == data.totalQuestions
         && data.score is number
         && data.score >= -20

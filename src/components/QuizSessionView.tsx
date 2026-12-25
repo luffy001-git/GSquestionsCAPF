@@ -149,6 +149,8 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   const hasScrolledDownRef = useRef(false);
   const lastStemRevisitAtRef = useRef(0);
   const retakeActiveRef = useRef(false);
+  const hydratedDraftKeyRef = useRef<string | null>(null);
+  const userTouchedAnswersKeyRef = useRef<string | null>(null);
 
   const destroyTelemetry = () => {
     if (telemetryRef.current) {
@@ -258,16 +260,21 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     retakeActiveRef.current = false;
     destroyTelemetry();
 
+    const targetKey = `${sessionScopeKey}::${subject}::${day}`;
+    userTouchedAnswersKeyRef.current = null;
     const hasDraft = draft && Object.keys(draft.answers).length > 0;
     if (hasDraft) {
+      hydratedDraftKeyRef.current = targetKey;
       setAnswers(draft.answers);
       setCurrentIndex(Math.max(0, Math.min(19, draft.currentIndex)));
       setMode('active');
     } else if (dayAttempts.length > 0) {
+      hydratedDraftKeyRef.current = null;
       setAnswers({});
       setCurrentIndex(0);
       setMode('overview');
     } else {
+      hydratedDraftKeyRef.current = null;
       setAnswers({});
       setCurrentIndex(0);
       setMode('active');
@@ -276,15 +283,24 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, subject]);
 
-  // If draft finishes loading asynchronously from Firestore for this day while in active mode
+  // If draft finishes loading asynchronously from Firestore for this day while in active mode,
+  // hydrate it at most once and never overwrite answers after the learner interacted with them.
   useEffect(() => {
-    if (draft && mode === 'active' && Object.keys(answers).length === 0) {
+    const targetKey = `${sessionScopeKey}::${subject}::${day}`;
+    if (
+      draft &&
+      mode === 'active' &&
+      hydratedDraftKeyRef.current !== targetKey &&
+      userTouchedAnswersKeyRef.current !== targetKey &&
+      Object.keys(answers).length === 0
+    ) {
       if (Object.keys(draft.answers).length > 0) {
+        hydratedDraftKeyRef.current = targetKey;
         setAnswers(draft.answers);
         setCurrentIndex(Math.max(0, Math.min(19, draft.currentIndex)));
       }
     }
-  }, [draft, mode, answers]);
+  }, [draft, mode, answers, sessionScopeKey, subject, day]);
 
   // Instantiate BehavioralTelemetryEngine once per active test session and enter the active question
   useEffect(() => {
@@ -376,6 +392,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     if (pointerType !== 'unknown') {
       lastPointerModeRef.current = pointerType;
     }
+    const targetKey = `${scopeKeyRef.current}::${subject}::${day}`;
+    userTouchedAnswersKeyRef.current = targetKey;
+    hydratedDraftKeyRef.current = targetKey;
     telemetryRef.current?.onOptionSelect(option, pointerType);
     const activeScope = scopeKeyRef.current;
     const next = { ...answers, [questionId]: option };
@@ -384,6 +403,9 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   };
 
   const handleClearOption = (questionId: string) => {
+    const targetKey = `${scopeKeyRef.current}::${subject}::${day}`;
+    userTouchedAnswersKeyRef.current = targetKey;
+    hydratedDraftKeyRef.current = targetKey;
     telemetryRef.current?.onClearSelection();
     const activeScope = scopeKeyRef.current;
     const next = { ...answers };
@@ -418,11 +440,18 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
     setSubmitError(null);
     telemetryRef.current?.pauseForSubmit();
     const telemetrySnapshot = telemetryRef.current?.snapshotReport();
+    const validIds = new Set(questions.map((q) => q.id));
+    const scopedAnswers: Record<string, OptionKey | null> = {};
+    for (const [k, v] of Object.entries(answers)) {
+      if (validIds.has(k) && (v === 'A' || v === 'B' || v === 'C' || v === 'D')) {
+        scopedAnswers[k] = v;
+      }
+    }
     try {
       const { graded, attempt } = await onSubmitQuiz(
         subject,
         day,
-        answers,
+        scopedAnswers,
         startedScope,
         telemetrySnapshot
       );
@@ -484,7 +513,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
   };
 
   const handleStartRetake = () => {
+    const targetKey = `${scopeKeyRef.current}::${subject}::${day}`;
     retakeActiveRef.current = true;
+    hydratedDraftKeyRef.current = targetKey;
+    userTouchedAnswersKeyRef.current = targetKey;
     destroyTelemetry();
     const firstQ = questions[0];
     if (firstQ) {
@@ -775,7 +807,10 @@ export const QuizSessionView: React.FC<QuizSessionViewProps> = ({
                       >
                         {att.correctCount} correct · {att.incorrectCount} incorrect ·{' '}
                         {att.unansweredCount} skipped · {att.accuracyPct}% accuracy ·{' '}
-                        {new Date(att.submittedAt).toLocaleString()}
+                        {(() => {
+                          const d = new Date(att.submittedAt);
+                          return Number.isFinite(d.getTime()) ? d.toLocaleString() : 'Date unavailable';
+                        })()}
                       </p>
                     </div>
                     <button

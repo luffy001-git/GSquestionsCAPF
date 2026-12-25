@@ -310,3 +310,95 @@ test('bank summary reports 5,000 ready questions across all 5 subjects with 0 pe
     assert.equal(summary.bySubject[slug], 1000, `Expected 1,000 questions for ${slug}`);
   }
 });
+
+test('gradeSession deduplicates question IDs and ignores prototype-key answers', () => {
+  const day1 = getQuestionsForDay(1);
+  const q1 = day1[0];
+  const q2 = day1[1];
+  const answers = Object.create({ [q2.id]: q2.correctOption }) as Record<string, OptionKey | null>;
+  answers[q1.id] = q1.correctOption;
+
+  const graded = gradeSession([q1, q1, q2], answers, '2026-12-03T10:00:00.000Z');
+  assert.equal(graded.totalQuestions, 2);
+  assert.equal(graded.correctCount, 1);
+  assert.equal(graded.incorrectCount, 0);
+  assert.equal(graded.unansweredCount, 1);
+  assert.equal(graded.attemptedCount, 1);
+  assert.equal(graded.correctCount + graded.incorrectCount + graded.unansweredCount, graded.totalQuestions);
+});
+
+test('computeUserProgress handles invalid/tied submittedAt and reconciles missing subjectBreakdown', () => {
+  const attempts: StoredQuizAttempt[] = [
+    {
+      id: 'att-polity-economy-d2-n2-200',
+      userId: 'u1',
+      day: 2,
+      attemptNumber: 2,
+      totalQuestions: 20,
+      attemptedCount: 99, // intentionally corrupted; should reconcile to correct+incorrect=12
+      correctCount: 9,
+      incorrectCount: 3,
+      unansweredCount: 8,
+      score: 16,
+      maxScore: 40,
+      accuracyPct: 75,
+      answers: {},
+      subjectBreakdown: [], // missing breakdown should fall back to resolved subject
+      topicBreakdown: [],
+      submittedAt: '2026-12-05T10:00:00.000Z',
+    },
+    {
+      id: 'att-polity-economy-d2-n1-100',
+      userId: 'u1',
+      day: 2,
+      attemptNumber: 1,
+      totalQuestions: 20,
+      attemptedCount: 10,
+      correctCount: 5,
+      incorrectCount: 5,
+      unansweredCount: 10,
+      score: 6.67,
+      maxScore: 40,
+      accuracyPct: 50,
+      answers: {},
+      subjectBreakdown: [],
+      topicBreakdown: [],
+      submittedAt: '2026-12-05T10:00:00.000Z', // identical timestamp; attemptNumber breaks tie
+    },
+    {
+      id: 'att-polity-economy-d2-n0-bad',
+      userId: 'u1',
+      day: 2,
+      attemptNumber: 1,
+      totalQuestions: 20,
+      attemptedCount: 4,
+      correctCount: 2,
+      incorrectCount: 2,
+      unansweredCount: 16,
+      score: 2.67,
+      maxScore: 40,
+      accuracyPct: 50,
+      answers: {},
+      subjectBreakdown: [],
+      topicBreakdown: [],
+      submittedAt: 'not-a-valid-date',
+    },
+  ];
+
+  const metrics = computeUserProgress(attempts, {}, 50, '2026-12-05T12:00:00.000Z');
+  assert.equal(metrics.totalCorrect, 16);
+  assert.equal(metrics.totalIncorrect, 10);
+  assert.equal(metrics.totalUnanswered, 34);
+  assert.equal(metrics.totalQuestionsAttempted, 26);
+
+  const polityStat = metrics.subjectStats.find((s) => s.subject === 'polity-economy')!;
+  assert.equal(polityStat.correct, 16);
+  assert.equal(polityStat.incorrect, 10);
+  assert.equal(polityStat.unanswered, 34);
+  assert.equal(polityStat.attempted, 26);
+
+  // Latest attempt must be attemptNumber 2, NOT the malformed-date or earlier attempt
+  assert.equal(metrics.subjectDaySummaries['polity-economy'][2].latestAttempt?.id, 'att-polity-economy-d2-n2-200');
+  assert.equal(metrics.subjectDaySummaries['polity-economy'][2].firstAttempt?.id, 'att-polity-economy-d2-n0-bad');
+});
+

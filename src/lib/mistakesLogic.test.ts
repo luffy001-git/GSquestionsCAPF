@@ -168,3 +168,101 @@ test('aggregateMistakesAndBookmarks captures mistakes from Subject Practice (day
   assert.equal(items[0].isActiveMistake, true);
   assert.equal(items[0].solutionUnlocked, true);
 });
+
+test('wrong -> correct -> wrong out-of-order history tracks accurate wrongCount, lastSelectedOption, and lastAttemptedAt', () => {
+  const day1 = getQuestionsForDay(1);
+  const q1 = day1[0];
+  const wrongA: OptionKey = q1.correctOption === 'A' ? 'B' : 'A';
+  const wrongB: OptionKey = q1.correctOption === 'C' ? 'D' : 'C';
+
+  // Supplied out of order + invalid timestamp entry that must sort before valid timestamps
+  const items = aggregateMistakesAndBookmarks(
+    ALL_VERIFIED_QUESTIONS,
+    [
+      {
+        day: 1,
+        answers: { [q1.id]: wrongB },
+        submittedAt: '2026-12-08T10:00:00.000Z',
+      },
+      {
+        day: 1,
+        answers: { [q1.id]: q1.correctOption },
+        submittedAt: '2026-12-07T10:00:00.000Z',
+      },
+      {
+        day: 1,
+        answers: { [q1.id]: wrongA },
+        submittedAt: '2026-12-06T10:00:00.000Z',
+      },
+      {
+        day: 1,
+        answers: { [q1.id]: wrongA },
+        submittedAt: 'invalid-date',
+      },
+    ],
+    {
+      bookmarkedIds: [],
+      masteredMistakeIds: [q1.id],
+      masteredAt: { [q1.id]: 'invalid-mastered-date' },
+    }
+  );
+
+  const item = items.find((i) => i.questionId === q1.id)!;
+  assert.equal(item.wrongCount, 3);
+  assert.equal(item.lastSelectedOption, wrongB);
+  assert.equal(item.lastAttemptedAt, '2026-12-08T10:00:00.000Z');
+  // Invalid masteredAt must NOT override the newer valid wrong attempt
+  assert.equal(item.isMastered, false);
+  assert.equal(item.isActiveMistake, true);
+
+  // Now add a newer correct attempt and confirm lastSelectedOption updates and card becomes mastered
+  const masteredItems = aggregateMistakesAndBookmarks(
+    ALL_VERIFIED_QUESTIONS,
+    [
+      {
+        day: 1,
+        answers: { [q1.id]: wrongB },
+        submittedAt: '2026-12-08T10:00:00.000Z',
+      },
+      {
+        day: 1,
+        answers: { [q1.id]: q1.correctOption },
+        submittedAt: '2026-12-09T10:00:00.000Z',
+      },
+    ],
+    { bookmarkedIds: [], masteredMistakeIds: [], masteredAt: {} }
+  );
+  const mItem = masteredItems.find((i) => i.questionId === q1.id)!;
+  assert.equal(mItem.isMastered, true);
+  assert.equal(mItem.isActiveMistake, false);
+  assert.equal(mItem.lastSelectedOption, q1.correctOption);
+  assert.equal(mItem.lastAttemptedAt, '2026-12-09T10:00:00.000Z');
+});
+
+test('empty non-GS attempt with practiceSubject does not falsely unlock general-science day', () => {
+  const gsDay3Q = ALL_VERIFIED_QUESTIONS.find((q) => q.subject === 'general-science' && q.day === 3)!;
+  const items = aggregateMistakesAndBookmarks(
+    ALL_VERIFIED_QUESTIONS,
+    [
+      {
+        day: 3,
+        practiceSubject: 'polity-economy',
+        answers: {},
+        submittedAt: '2026-12-08T10:00:00.000Z',
+      },
+    ],
+    { bookmarkedIds: [gsDay3Q.id], masteredMistakeIds: [], masteredAt: {} }
+  );
+  assert.equal(items.length, 1);
+  assert.equal(items[0].solutionUnlocked, false);
+  assert.equal(items[0].correctOption, null);
+});
+
+test('gradeMistakesDrillSession ignores inherited prototype answers', () => {
+  const q1 = getQuestionsForDay(1)[0];
+  const answers = Object.create({ [q1.id]: q1.correctOption }) as Record<string, OptionKey | null>;
+  const result = gradeMistakesDrillSession([q1], answers, '2026-12-09T10:00:00.000Z');
+  assert.equal(result.correctCount, 0);
+  assert.equal(result.unansweredCount, 1);
+});
+

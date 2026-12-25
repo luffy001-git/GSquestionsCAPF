@@ -373,7 +373,9 @@ export function computeAuthoritativePaperTelemetry(
         ? q.expectedTimeSec
         : 55
     );
-    const authFinalOption = sanitizedAnswers[q.id] ?? null;
+    const authFinalOption = Object.prototype.hasOwnProperty.call(sanitizedAnswers, q.id)
+      ? (sanitizedAnswers[q.id] ?? null)
+      : null;
 
     const totalQActive = safeNonNeg(incoming?.timing?.totalActiveSec, 7200);
     const totalQAway = safeNonNeg(incoming?.timing?.awaySec, 7200);
@@ -702,9 +704,15 @@ export function attachTelemetryToMistakeItems(
   if (items.length === 0 || attempts.length === 0) return items;
 
   const latestByQuestionId = new Map<string, QuestionTelemetryReport>();
-  const sortedAttempts = [...attempts].sort(
-    (a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
-  );
+  const sortedAttempts = [...attempts].sort((a, b) => {
+    const ta = new Date(a.submittedAt).getTime();
+    const tb = new Date(b.submittedAt).getTime();
+    const aValid = Number.isFinite(ta);
+    const bValid = Number.isFinite(tb);
+    if (aValid && bValid && ta !== tb) return ta - tb;
+    if (aValid !== bValid) return aValid ? 1 : -1;
+    return (a.attemptNumber ?? 0) - (b.attemptNumber ?? 0);
+  });
 
   for (const att of sortedAttempts) {
     const perQ = att.telemetry?.perQuestion;

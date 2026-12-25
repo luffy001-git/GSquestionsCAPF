@@ -1441,6 +1441,15 @@ export const MistakesBookmarksView: React.FC<MistakesBookmarksViewProps> = ({
                       <span>Bookmarked</span>
                     </span>
                   )}
+                  {item.lastAttemptedAt && (() => {
+                    const d = new Date(item.lastAttemptedAt);
+                    if (!Number.isFinite(d.getTime())) return null;
+                    return (
+                      <span className="font-mono text-[11px] font-normal text-[#5E5952] whitespace-nowrap">
+                        Last attempted {d.toLocaleDateString()}
+                      </span>
+                    );
+                  })()}
                 </div>
               </div>
 

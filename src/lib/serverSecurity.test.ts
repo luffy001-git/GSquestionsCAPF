@@ -3,6 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AuditLogQuerySchema,
+  CompetitionExamSlugSchema,
+  CompetitionMockGradePayloadSchema,
+  CompetitionMockQuerySchema,
   DayParamSchema,
   GardenPresetQuerySchema,
   GradePayloadSchema,
@@ -16,6 +19,7 @@ import {
   TelemetryAnalyzePayloadSchema,
   TelemetryReportPayloadSchema,
   createBasicBotProtectionMiddleware,
+  createCorsMiddleware,
   createSecurityHeadersMiddleware,
   extractClientKey,
   isOriginAllowed,
@@ -488,4 +492,117 @@ test('Telemetry Zod schemas accept valid reports and reject out-of-range or spoo
   assert.equal(TelemetryReportPayloadSchema.safeParse(badDiag).success, false);
 });
 
+test('compact attempt schemas preserve optional practiceSubject and CORS ignores untrusted x-forwarded-host', () => {
+  assert.equal(
+    MistakesResolvePayloadSchema.safeParse({
+      attempts: [
+        {
+          day: 3,
+          practiceSubject: 'polity-economy',
+          answers: {},
+          submittedAt: '2026-12-08T10:00:00.000Z',
+        },
+      ],
+      bookmarkedIds: [],
+      masteredMistakeIds: [],
+      masteredAt: {},
+    }).success,
+    true
+  );
+  assert.equal(
+    NcertWeakChaptersPayloadSchema.safeParse({
+      attempts: [
+        {
+          day: 3,
+          practiceSubject: 'history',
+          answers: {},
+          submittedAt: '2026-12-08T10:00:00.000Z',
+        },
+      ],
+    }).success,
+    true
+  );
 
+  // When trust proxy is disabled, spoofed X-Forwarded-Host must NOT bypass CORS allowlist
+  const cors = createCorsMiddleware(new Set(['https://allowed.example.com']));
+  let status = 200;
+  let nextCalled = false;
+  const reqUntrusted = {
+    method: 'POST',
+    headers: {
+      origin: 'https://evil.example.com',
+      host: 'localhost:3000',
+      'x-forwarded-host': 'evil.example.com',
+    },
+    app: { get: () => false },
+  } as unknown as Request;
+  const resMock = {
+    setHeader() {},
+    status(code: number) {
+      status = code;
+      return this;
+    },
+    json() {
+      return this;
+    },
+    end() {
+      return this;
+    },
+  } as unknown as Response;
+
+  cors(reqUntrusted, resMock, () => {
+    nextCalled = true;
+  });
+  assert.equal(status, 403);
+  assert.equal(nextCalled, false);
+});
+
+test('multi-exam schemas and /api/exams no-store header enforce strict bounds', () => {
+  assert.equal(CompetitionExamSlugSchema.safeParse('ssc-cgl').success, true);
+  assert.equal(CompetitionExamSlugSchema.safeParse('rrb-ntpc').success, true);
+  assert.equal(CompetitionExamSlugSchema.safeParse('capf-ac').success, true);
+  assert.equal(CompetitionExamSlugSchema.safeParse('invalid-exam').success, false);
+  assert.equal(CompetitionExamSlugSchema.safeParse('../ssc-cgl').success, false);
+
+  assert.equal(CompetitionMockQuerySchema.safeParse({ seed: '12345', count: '20' }).success, true);
+  assert.equal(CompetitionMockQuerySchema.safeParse({ seed: '0', count: '20' }).success, false);
+  assert.equal(CompetitionMockQuerySchema.safeParse({ count: '4' }).success, false);
+  assert.equal(CompetitionMockQuerySchema.safeParse({ count: '26' }).success, false);
+  assert.equal(CompetitionMockQuerySchema.safeParse({ seed: '123', extra: '1' }).success, false);
+
+  assert.equal(
+    CompetitionMockGradePayloadSchema.safeParse({
+      questionIds: ['CAPF-D01-Q01'],
+      answers: { 'CAPF-D01-Q01': 'B' },
+    }).success,
+    true
+  );
+  assert.equal(
+    CompetitionMockGradePayloadSchema.safeParse({
+      questionIds: [],
+      answers: {},
+    }).success,
+    false
+  );
+  assert.equal(
+    CompetitionMockGradePayloadSchema.safeParse({
+      questionIds: ['CAPF-D01-Q01'],
+      answers: { 'CAPF-D01-Q01': 'B' },
+      overrideScore: 100,
+    }).success,
+    false
+  );
+
+  const middleware = createSecurityHeadersMiddleware(true);
+  const examHeaders: Record<string, string> = {};
+  middleware(
+    { path: '/api/exams/ssc-cgl/mock' } as unknown as Request,
+    {
+      setHeader(name: string, value: string) {
+        examHeaders[name] = value;
+      },
+    } as unknown as Response,
+    () => {}
+  );
+  assert.equal(examHeaders['Cache-Control'], 'no-store');
+});

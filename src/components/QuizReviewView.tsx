@@ -38,6 +38,9 @@ interface QuizReviewViewProps {
   onOpenProgress: () => void;
   bookmarkedIds?: string[];
   onToggleBookmark?: (questionId: string) => void;
+  backLabel?: string;
+  retakeLabel?: string;
+  scoreLabel?: string;
 }
 
 type ReviewFilter = 'all' | 'incorrect' | 'correct' | 'unanswered';
@@ -56,14 +59,27 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
   onOpenProgress,
   bookmarkedIds = [],
   onToggleBookmark,
+  backLabel,
+  retakeLabel,
+  scoreLabel,
 }) => {
   const [filter, setFilter] = useState<ReviewFilter>('all');
   const [openPassages, setOpenPassages] = useState<Record<string, boolean>>({});
 
-  const isCdsEnglish = result.examId === 'cds' || result.practiceSubject === 'cds-english';
+  const isCustomExamMock = Boolean(result.day === 0 && result.sessionLabel);
+  const isCdsEnglish =
+    !isCustomExamMock && (result.examId === 'cds' || result.practiceSubject === 'cds-english');
   const projectedPaperScore = isCdsEnglish
     ? (result.projectedPaperScore ?? Math.round(result.score * 6 * 100) / 100)
     : null;
+  const displayPositiveMarks =
+    result.markingScheme?.correctMarks ?? (isCdsEnglish ? 0.833 : 2);
+  const displayNegativePenalty =
+    result.markingScheme?.negativePenalty ?? (isCdsEnglish ? 0.277 : 0.67);
+  const fmtMark = (val: number) =>
+    Math.abs(val - 0.833) < 0.005 || Math.abs(val - 0.277) < 0.005 || Math.abs(val - 0.278) < 0.005
+      ? val.toFixed(3)
+      : val.toFixed(2);
 
   const filteredReviews = useMemo(() => {
     return result.reviews.filter((item) => {
@@ -84,7 +100,7 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
           className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white border border-[#E6E2DA] text-sm font-medium text-[#23211E] hover:bg-[#F3F1EC] inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-          <span>50-Day Calendar</span>
+          <span>{backLabel ?? '50-Day Calendar'}</span>
         </button>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -102,9 +118,10 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
             <span>
-              {result.day === 0
-                ? `Retake ${result.practiceSubject ? getSubjectMeta(result.practiceSubject).shortName : 'Practice'}`
-                : `Retake ${result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} ` : ''}Day ${result.day}`}
+              {retakeLabel ??
+                (result.day === 0
+                  ? `Retake ${result.practiceSubject ? getSubjectMeta(result.practiceSubject).shortName : 'Practice'}`
+                  : `Retake ${result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} ` : ''}Day ${result.day}`)}
             </span>
           </button>
         </div>
@@ -116,10 +133,16 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
           <div className="space-y-1.5">
             <p className="text-xs text-[#5E5952] font-mono tabular-nums">
               {result.day === 0
-                ? `${result.practiceSubject ? getSubjectMeta(result.practiceSubject).shortName : 'Subject Practice'}`
+                ? result.sessionLabel ??
+                  (result.practiceSubject
+                    ? getSubjectMeta(result.practiceSubject).shortName
+                    : 'Subject Practice')
                 : `${result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} · ` : ''}Day ${String(result.day).padStart(2, '0')}`}{' '}
               · {attemptMeta ? `Attempt #${attemptMeta.attemptNumber}` : 'Server-Verified Result'} ·{' '}
-              {new Date(attemptMeta?.submittedAt ?? result.gradedAt).toLocaleString()}
+              {(() => {
+                const d = new Date(attemptMeta?.submittedAt ?? result.gradedAt);
+                return Number.isFinite(d.getTime()) ? d.toLocaleString() : 'Date unavailable';
+              })()}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#23211E]">
               {dayTitle}
@@ -175,7 +198,7 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
           <div className="flex flex-wrap md:justify-end gap-5 sm:gap-6">
             <div className="md:text-right">
               <p className="text-xs text-[#5E5952]">
-                {isCdsEnglish ? '20-Q Session Score' : 'UPSC CAPF Paper-I Score'}
+                {scoreLabel ?? (isCdsEnglish ? '20-Q Session Score' : 'UPSC CAPF Paper-I Score')}
               </p>
               <p
                 className={`font-mono text-3xl sm:text-4xl font-semibold tabular-nums mt-0.5 ${
@@ -207,7 +230,7 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <div className="rounded-xl bg-[#EBF2EC] p-4">
             <p className="text-xs text-[#254D34]">
-              {isCdsEnglish ? 'Correct (+0.833)' : 'Correct (+2.00)'}
+              Correct (+{fmtMark(displayPositiveMarks)})
             </p>
             <p className="font-mono text-2xl font-semibold text-[#254D34] tabular-nums mt-1">
               {result.correctCount}
@@ -215,7 +238,7 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
           </div>
           <div className="rounded-xl bg-[#F9EFE8] p-4">
             <p className="text-xs text-[#864427]">
-              {isCdsEnglish ? 'Incorrect (−0.277)' : 'Incorrect (−0.67)'}
+              Incorrect (−{fmtMark(displayNegativePenalty)})
             </p>
             <p className="font-mono text-2xl font-semibold text-[#864427] tabular-nums mt-1">
               {result.incorrectCount}

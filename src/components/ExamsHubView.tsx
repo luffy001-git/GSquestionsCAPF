@@ -1,0 +1,497 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowRight, BookOpen, Clock, Search, X } from 'lucide-react';
+import { getSubjectMeta } from '../data/subjects';
+import {
+  EXAM_CATEGORIES,
+  filterExamCatalog,
+  type CompetitionExamSlug,
+  type CompetitionMockAttemptRecord,
+  type ExamCatalogEntryWithPool,
+  type ExamCategory,
+} from '../data/examCatalog';
+import { AnimatedCounter } from './ScrollMotionPrimitives';
+
+interface ExamsHubViewProps {
+  exams: readonly ExamCatalogEntryWithPool[];
+  totalVerifiedQuestions: number;
+  loading?: boolean;
+  mockAttempts: readonly CompetitionMockAttemptRecord[];
+  capfAttemptCount: number;
+  cdsAttemptCount: number;
+  onStartMock: (examSlug: CompetitionExamSlug) => void;
+  onOpenDedicatedExam: (examId: 'capf' | 'cds', paper?: 'paper-1' | 'paper-2') => void;
+  gardenIsLight?: boolean;
+}
+
+export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
+  exams,
+  totalVerifiedQuestions,
+  loading = false,
+  mockAttempts,
+  capfAttemptCount,
+  cdsAttemptCount,
+  onStartMock,
+  onOpenDedicatedExam,
+  gardenIsLight = true,
+}) => {
+  const [category, setCategory] = useState<ExamCategory>('all');
+  const [query, setQuery] = useState('');
+
+  const attemptsByExam = useMemo(() => {
+    const map = new Map<
+      CompetitionExamSlug,
+      { count: number; bestScore: number; maxScore: number; lastSubmittedAt: string }
+    >();
+    for (const att of mockAttempts) {
+      const prev = map.get(att.examSlug);
+      const currMs = new Date(att.submittedAt).getTime();
+      const prevMs = prev ? new Date(prev.lastSubmittedAt).getTime() : Number.NEGATIVE_INFINITY;
+      if (!prev) {
+        map.set(att.examSlug, {
+          count: 1,
+          bestScore: att.score,
+          maxScore: att.maxScore,
+          lastSubmittedAt: att.submittedAt,
+        });
+      } else {
+        map.set(att.examSlug, {
+          count: prev.count + 1,
+          bestScore: Math.max(prev.bestScore, att.score),
+          maxScore: att.maxScore,
+          lastSubmittedAt:
+            Number.isFinite(currMs) && (!Number.isFinite(prevMs) || currMs >= prevMs)
+              ? att.submittedAt
+              : prev.lastSubmittedAt,
+        });
+      }
+    }
+    return map;
+  }, [mockAttempts]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<ExamCategory, number> = {
+      all: exams.length,
+      defence: 0,
+      upsc: 0,
+      ssc: 0,
+      railways: 0,
+      'state-psc': 0,
+    };
+    for (const exam of exams) {
+      counts[exam.category] += 1;
+    }
+    return counts;
+  }, [exams]);
+
+  const filteredExams = useMemo(
+    () => filterExamCatalog(exams, { category, query }),
+    [exams, category, query]
+  );
+
+  const dedicatedExams = useMemo(
+    () => filteredExams.filter((e) => e.coverageMode === 'dedicated-bank'),
+    [filteredExams]
+  );
+  const sharedMockExams = useMemo(
+    () => filteredExams.filter((e) => e.coverageMode === 'shared-syllabus'),
+    [filteredExams]
+  );
+
+  const totalAttemptsAcrossPlatform = capfAttemptCount + cdsAttemptCount + mockAttempts.length;
+
+  const formatLastDate = (iso: string) => {
+    const d = new Date(iso);
+    return Number.isFinite(d.getTime()) ? d.toLocaleDateString() : null;
+  };
+
+  const renderExamCard = (exam: ExamCatalogEntryWithPool, opts?: { wide?: boolean }) => {
+    const isWide = Boolean(opts?.wide);
+    const stats = attemptsByExam.get(exam.slug);
+    const isDedicatedCapf = exam.dedicatedExamId === 'capf';
+    const isDedicatedCds = exam.dedicatedExamId === 'cds';
+    const recordedCount = isDedicatedCapf
+      ? capfAttemptCount + (stats?.count ?? 0)
+      : isDedicatedCds
+        ? cdsAttemptCount + (stats?.count ?? 0)
+        : (stats?.count ?? 0);
+    const lastDate = stats ? formatLastDate(stats.lastSubmittedAt) : null;
+    const subjectLine = exam.subjects.map((s) => getSubjectMeta(s).shortName).join(' · ');
+
+    return (
+      <article
+        key={exam.slug}
+        className={`rounded-2xl border p-5 sm:p-6 flex flex-col justify-between gap-5 transition-colors duration-200 ${
+          isWide ? 'md:col-span-2 lg:col-span-3 lg:flex-row lg:items-center lg:gap-8' : ''
+        } ${
+          gardenIsLight
+            ? 'bg-white/95 border-[#E6E2DA] hover:border-[#C9C2B6]'
+            : 'bg-[#1D1820]/92 border-white/14 hover:border-white/25'
+        }`}
+      >
+        <div className={isWide ? 'space-y-3 lg:flex-1 min-w-0' : 'space-y-3'}>
+          {/* Quiet 1-line text kicker (no pills) */}
+          <div
+            className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${
+              gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+            }`}
+          >
+            <span className="font-medium" style={{ color: gardenIsLight ? exam.accentHex : undefined }}>
+              {exam.categoryLabel}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>{exam.body}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              {exam.questionPoolCount.toLocaleString()} Qs
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <h3
+              className={`font-display text-lg sm:text-xl font-semibold tracking-tight leading-snug ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
+              {exam.name}
+            </h3>
+            <p
+              className={`text-sm leading-relaxed ${
+                gardenIsLight ? 'text-[#4F4B45]' : 'text-[#DDD2D5]'
+              }`}
+            >
+              {exam.description}
+            </p>
+          </div>
+
+          <div
+            className={`pt-3 border-t space-y-1.5 text-xs ${
+              gardenIsLight ? 'border-[#F0ECE4] text-[#5E5952]' : 'border-white/10 text-[#D6C9CD]'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+              <span className="inline-flex items-center gap-1">
+                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                {exam.mockQuestionCount} Qs
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                {exam.mockDurationMin} min
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                +{exam.markingScheme.positiveMarks.toFixed(exam.markingScheme.positiveMarks % 1 === 0 ? 0 : 2)}{' '}
+                / −{exam.markingScheme.negativePenalty.toFixed(2)}
+              </span>
+            </div>
+            <p className="leading-relaxed truncate" title={subjectLine}>
+              {subjectLine}
+            </p>
+          </div>
+        </div>
+
+        <div className={isWide ? 'space-y-3 pt-1 lg:w-[320px] shrink-0' : 'space-y-3 pt-1'}>
+          <div
+            className={`flex items-center justify-between gap-2 text-xs font-mono tabular-nums ${
+              gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+            }`}
+          >
+            <span>
+              {recordedCount > 0
+                ? `${recordedCount} attempt${recordedCount === 1 ? '' : 's'}${
+                    stats ? ` · Best ${stats.bestScore.toFixed(2)}/${stats.maxScore.toFixed(0)}` : ''
+                  }`
+                : 'Not started'}
+            </span>
+            {lastDate && <span className="truncate">Last {lastDate}</span>}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onStartMock(exam.slug)}
+              className="flex-1 min-w-[148px] min-h-[42px] px-4 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-medium hover:bg-[#1C3C28] inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <span>Start Mock Test</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            {exam.dedicatedExamId && (
+              <button
+                type="button"
+                onClick={() => onOpenDedicatedExam(exam.dedicatedExamId!, 'paper-1')}
+                className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                  gardenIsLight
+                    ? 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC]'
+                    : 'bg-white/10 border-white/18 text-[#FAF3F4] hover:bg-white/18'
+                }`}
+              >
+                {exam.hasDescriptivePaper ? 'Paper I · 50d' : '50-Day Series'}
+              </button>
+            )}
+
+            {exam.hasDescriptivePaper && (
+              <button
+                type="button"
+                onClick={() => onOpenDedicatedExam('capf', 'paper-2')}
+                className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                  gardenIsLight
+                    ? 'bg-white border-[#E6E2DA] text-[#264962] hover:bg-[#F3F1EC]'
+                    : 'bg-white/8 border-white/15 text-[#BDD9EE] hover:bg-white/14'
+                }`}
+              >
+                Paper II
+              </button>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  return (
+    <div className="space-y-8 pb-8">
+      {/* Hero Banner */}
+      <section
+        className={`rounded-2xl border p-6 sm:p-8 space-y-6 ${
+          gardenIsLight
+            ? 'bg-white/92 border-[#E6E2DA]'
+            : 'bg-[#1A151C]/88 border-white/15'
+        }`}
+      >
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <div className="space-y-2 max-w-2xl">
+            <p
+              className={`text-xs font-medium ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
+              }`}
+            >
+              Multi-Exam Test Window · Server-Verified Marking Schemes
+            </p>
+            <h1
+              className={`font-display text-2xl sm:text-4xl font-semibold tracking-tight leading-tight text-balance ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
+              Competitive Exam Test Series
+            </h1>
+            <p
+              className={`text-sm sm:text-base leading-relaxed ${
+                gardenIsLight ? 'text-[#4F4B45]' : 'text-[#DDD2D5]'
+              }`}
+            >
+              Switch across Defence, UPSC, SSC, Railways, and State PSC tests in one window.
+              Every mock uses its official negative-marking scheme, live dynamic cutoff, section
+              timer, and behavioral confidence meter.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4 sm:gap-6 shrink-0 pt-2 lg:pt-0">
+            <div>
+              <p className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'}`}>
+                Live Exams
+              </p>
+              <p
+                className={`font-mono text-xl sm:text-2xl font-semibold tabular-nums ${
+                  gardenIsLight ? 'text-[#254D34]' : 'text-[#A8DFBA]'
+                }`}
+              >
+                <AnimatedCounter value={exams.length} />
+              </p>
+            </div>
+            <div>
+              <p className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'}`}>
+                Question Bank
+              </p>
+              <p
+                className={`font-mono text-xl sm:text-2xl font-semibold tabular-nums ${
+                  gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                }`}
+              >
+                {totalVerifiedQuestions.toLocaleString()}
+              </p>
+            </div>
+            <div>
+              <p className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'}`}>
+                Your Attempts
+              </p>
+              <p
+                className={`font-mono text-xl sm:text-2xl font-semibold tabular-nums ${
+                  gardenIsLight ? 'text-[#264962]' : 'text-[#BDD9EE]'
+                }`}
+              >
+                <AnimatedCounter value={totalAttemptsAcrossPlatform} />
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Search + Category Filter Bar */}
+        <div
+          className={`pt-5 border-t flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+            gardenIsLight ? 'border-[#ECE8DF]' : 'border-white/12'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0" role="tablist" aria-label="Filter exams by category">
+            {EXAM_CATEGORIES.map((cat) => {
+              const active = category === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setCategory(cat.id)}
+                  className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    active
+                      ? gardenIsLight
+                        ? 'bg-[#23211E] text-white'
+                        : 'bg-[#FAF3F4] text-[#23211E]'
+                      : gardenIsLight
+                        ? 'bg-[#F3F1EC] text-[#5E5952] hover:text-[#23211E]'
+                        : 'bg-white/10 text-[#DDD2D5] hover:text-white'
+                  }`}
+                >
+                  {cat.label}{' '}
+                  <span className="font-mono tabular-nums opacity-75">
+                    ({categoryCounts[cat.id]})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full md:w-72 shrink-0">
+            <Search
+              className="w-4 h-4 text-[#5E5952] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search exam, body, or subject…"
+              aria-label="Search competitive exams"
+              className={`w-full min-h-[40px] pl-9 pr-9 py-2 rounded-xl border text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-[#254D34] ${
+                gardenIsLight
+                  ? 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E] placeholder:text-[#787269]'
+                  : 'bg-white/10 border-white/18 text-[#FAF3F4] placeholder:text-[#D6C9CD]/70'
+              }`}
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#5E5952] hover:text-[#23211E] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {loading ? (
+        <div
+          className={`rounded-2xl border p-12 text-center text-sm ${
+            gardenIsLight
+              ? 'bg-white/90 border-[#E6E2DA] text-[#5E5952]'
+              : 'bg-[#1A151C]/85 border-white/15 text-[#DDD2D5]'
+          }`}
+        >
+          Loading competitive exam test series…
+        </div>
+      ) : filteredExams.length === 0 ? (
+        <div
+          className={`rounded-2xl border p-12 text-center space-y-4 ${
+            gardenIsLight
+              ? 'bg-white/90 border-[#E6E2DA]'
+              : 'bg-[#1A151C]/85 border-white/15'
+          }`}
+        >
+          <p className={`text-sm ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'}`}>
+            No exams match “{query}” in this category.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setCategory('all');
+              setQuery('');
+            }}
+            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#254D34] text-white text-xs font-medium hover:bg-[#1C3C28] cursor-pointer"
+          >
+            Reset filters
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {dedicatedExams.length > 0 && (
+            <section className="space-y-4" aria-labelledby="dedicated-series-heading">
+              <div
+                className={`flex flex-wrap items-baseline justify-between gap-2 ${
+                  gardenIsLight
+                    ? ''
+                    : 'rounded-xl px-4 py-2.5 bg-[#1A151C]/78 border border-white/10'
+                }`}
+              >
+                <h2
+                  id="dedicated-series-heading"
+                  className={`font-display text-xl sm:text-2xl font-semibold tracking-tight ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  Dedicated 50-Day Exam Series
+                </h2>
+                <p
+                  className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#EAE1E4]'}`}
+                >
+                  Full topic-wise daily calendars and verified answer keys
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
+                {dedicatedExams.map((exam) => renderExamCard(exam))}
+              </div>
+            </section>
+          )}
+
+          {sharedMockExams.length > 0 && (
+            <section className="space-y-4" aria-labelledby="shared-mock-heading">
+              <div
+                className={`flex flex-wrap items-baseline justify-between gap-2 ${
+                  gardenIsLight
+                    ? ''
+                    : 'rounded-xl px-4 py-2.5 bg-[#1A151C]/78 border border-white/10'
+                }`}
+              >
+                <h2
+                  id="shared-mock-heading"
+                  className={`font-display text-xl sm:text-2xl font-semibold tracking-tight ${
+                    gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+                  }`}
+                >
+                  Cross-Exam Mock Practice Window
+                </h2>
+                <p
+                  className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#EAE1E4]'}`}
+                >
+                  Shared-syllabus sets scored with each exam’s official marking scheme
+                </p>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
+                {sharedMockExams.map((exam, idx) =>
+                  renderExamCard(exam, {
+                    wide:
+                      sharedMockExams.length >= 4 &&
+                      sharedMockExams.length % 3 === 1 &&
+                      idx === sharedMockExams.length - 1,
+                  })
+                )}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

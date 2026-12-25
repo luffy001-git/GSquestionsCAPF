@@ -15,6 +15,7 @@ import {
 import { ArrowRight, BookOpen } from 'lucide-react';
 import { getSubjectMeta } from '../data/subjects';
 import { fetchNcertWeakChapters } from '../lib/apiClient';
+import { compareAttemptsChronologically, resolveAttemptSubject } from '../lib/scoring';
 import { SubjectBadge } from './QuestionBadges';
 import { ScrollReveal } from './ScrollMotionPrimitives';
 import type {
@@ -51,11 +52,12 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
 
   const examAttempts = useMemo(
     () =>
-      attempts.filter((att) =>
-        isCds
-          ? att.examId === 'cds' || att.practiceSubject === 'cds-english'
-          : att.examId !== 'cds' && att.practiceSubject !== 'cds-english'
-      ),
+      attempts
+        .filter((att) => {
+          const subj = resolveAttemptSubject(att);
+          return isCds ? subj === 'cds-english' : subj !== 'cds-english';
+        })
+        .sort(compareAttemptsChronologically),
     [attempts, isCds]
   );
 
@@ -748,11 +750,15 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
               </thead>
               <tbody className="divide-y divide-[#F3F1EC]">
                 {[...examAttempts].reverse().map((att) => {
-                  const attSubj = att.practiceSubject ?? (isCds ? 'cds-english' : 'general-science');
+                  const attSubj = resolveAttemptSubject(att);
                   const subjShort = getSubjectMeta(attSubj).shortName;
                   const proj = isCds
                     ? (att.projectedPaperScore ?? Math.round(att.score * 6 * 10) / 10)
                     : null;
+                  const parsedDate = new Date(att.submittedAt);
+                  const dateLabel = Number.isFinite(parsedDate.getTime())
+                    ? parsedDate.toLocaleDateString()
+                    : 'Date unavailable';
                   return (
                     <tr key={att.id} className="hover:bg-[#FAF9F6]">
                       <td className="py-3 pr-2">
@@ -762,7 +768,7 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
                             : `${subjShort} · D${String(att.day).padStart(2, '0')} · #${att.attemptNumber}`}
                         </p>
                         <p className="text-[11px] text-[#5E5952]">
-                          {new Date(att.submittedAt).toLocaleDateString()}
+                          {dateLabel}
                         </p>
                       </td>
                       <td

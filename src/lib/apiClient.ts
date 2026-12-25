@@ -1,5 +1,6 @@
 import {
   auditQuestionBank,
+  compareAttemptsChronologically,
   gradeSession,
   stripQuestionForClient,
 } from './scoring';
@@ -21,6 +22,15 @@ import {
   type PaperTelemetryReport,
 } from './behavioralTelemetry';
 import { getSubjectMeta, type PaperOneSubjectConfig } from '../data/subjects';
+import {
+  buildCompetitionMockQuestions,
+  getExamCatalogEntry,
+  getExamCatalogWithPoolCounts,
+  gradeCompetitionMockSession,
+  type CompetitionExamSlug,
+  type ExamCatalogEntry,
+  type ExamCatalogEntryWithPool,
+} from '../data/examCatalog';
 import type {
   BankSummaryResponse,
   DayCurriculumBlueprint,
@@ -502,11 +512,15 @@ export async function resolveMistakesAndBookmarks(
   extras: StudyExtrasState,
   signal?: AbortSignal
 ): Promise<MistakeBookmarkItem[]> {
-  const compactAttempts = attempts.slice(-300).map((att) => ({
-    day: att.day,
-    answers: att.answers,
-    submittedAt: att.submittedAt,
-  }));
+  const compactAttempts = [...attempts]
+    .sort(compareAttemptsChronologically)
+    .slice(-300)
+    .map((att) => ({
+      day: att.day,
+      ...(att.practiceSubject ? { practiceSubject: att.practiceSubject } : {}),
+      answers: att.answers,
+      submittedAt: att.submittedAt,
+    }));
 
   const remote = await fetchJsonIfAvailable<{ items: MistakeBookmarkItem[] }>(
     '/api/mistakes/resolve',
@@ -663,11 +677,15 @@ export async function fetchNcertWeakChapters(
 ): Promise<NcertChapterWeakness[]> {
   if (attempts.length === 0) return [];
 
-  const compactAttempts = attempts.slice(-300).map((att) => ({
-    day: att.day,
-    answers: att.answers,
-    submittedAt: att.submittedAt,
-  }));
+  const compactAttempts = [...attempts]
+    .sort(compareAttemptsChronologically)
+    .slice(-300)
+    .map((att) => ({
+      day: att.day,
+      ...(att.practiceSubject ? { practiceSubject: att.practiceSubject } : {}),
+      answers: att.answers,
+      submittedAt: att.submittedAt,
+    }));
 
   const remote = await fetchJsonIfAvailable<{ chapters: NcertChapterWeakness[] }>(
     '/api/progress/ncert-weak-chapters',
@@ -704,4 +722,128 @@ export async function fetchGardenPreset(
   }
 
   return buildDailyGardenPreset(options);
+}
+
+export async function fetchExamCatalog(signal?: AbortSignal): Promise<{
+  exams: ExamCatalogEntryWithPool[];
+  totalVerifiedQuestions: number;
+}> {
+  const remote = await fetchJsonIfAvailable<{
+    exams: ExamCatalogEntryWithPool[];
+    totalVerifiedQuestions: number;
+  }>('/api/exams/catalog', { signal });
+  if (remote.ok && Array.isArray(remote.data.exams) && remote.data.exams.length > 0) {
+    return remote.data;
+  }
+
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  const combined = [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS];
+  return {
+    exams: getExamCatalogWithPoolCounts(combined),
+    totalVerifiedQuestions: combined.length,
+  };
+}
+
+export async function fetchCompetitionMock(
+  slug: CompetitionExamSlug,
+  seed?: number,
+  signal?: AbortSignal
+): Promise<{
+  exam: ExamCatalogEntry;
+  seed: number;
+  questions: PublicQuestion[];
+}> {
+  const resolvedSeed = seed ?? Math.floor(100000 + Math.random() * 899999);
+  const remote = await fetchJsonIfAvailable<{
+    exam: ExamCatalogEntry;
+    seed: number;
+    questions: PublicQuestion[];
+  }>(`/api/exams/${encodeURIComponent(slug)}/mock?seed=${resolvedSeed}`, { signal });
+  if (remote.ok && remote.data.exam && Array.isArray(remote.data.questions)) {
+    return remote.data;
+  }
+  if (!remote.ok && !remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load competition mock test.');
+  }
+
+  const entry = getExamCatalogEntry(slug);
+  if (!entry) {
+    throw new Error('Competition exam not found.');
+  }
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  const combined = [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS];
+  const questions = buildCompetitionMockQuestions(entry, combined, resolvedSeed);
+  return {
+    exam: entry,
+    seed: resolvedSeed,
+    questions: questions.map(stripQuestionForClient),
+  };
+}
+
+export async function gradeCompetitionMock(
+  slug: CompetitionExamSlug,
+  questionIds: string[],
+  answers: Record<string, OptionKey | null>,
+  authToken?: string,
+  telemetry?: PaperTelemetryReport
+): Promise<{ exam: ExamCatalogEntry; result: GradedQuizResult }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+
+  const body: Record<string, unknown> = { questionIds, answers };
+  if (telemetry) body.telemetry = telemetry;
+
+  const remote = await fetchJsonIfAvailable<{
+    exam: ExamCatalogEntry;
+    result: GradedQuizResult;
+  }>(`/api/exams/${encodeURIComponent(slug)}/grade`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  if (remote.ok && remote.data.result && remote.data.exam) {
+    return { exam: remote.data.exam, result: remote.data.result };
+  }
+  if (!remote.ok && !remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to grade competition mock test.');
+  }
+
+  const entry = getExamCatalogEntry(slug);
+  if (!entry) {
+    throw new Error('Competition exam not found.');
+  }
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  const combined = [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS];
+  const qMap = new Map(combined.map((q) => [q.id, q]));
+  const allowedSubjects = new Set<string>(entry.subjects);
+  const seen = new Set<string>();
+  const matched: QuestionRecord[] = [];
+  for (const id of questionIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const q = qMap.get(id);
+    if (q && allowedSubjects.has(q.subject)) matched.push(q);
+  }
+  if (matched.length === 0) {
+    throw new Error('No verified questions matched this exam mock.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const base = gradeCompetitionMockSession(entry, matched, answers, nowIso);
+  const result = telemetry
+    ? attachTelemetryToGradedResult(
+        base,
+        computeAuthoritativePaperTelemetry(matched, telemetry, answers, nowIso)
+      )
+    : base;
+  return { exam: entry, result };
 }

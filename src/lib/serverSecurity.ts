@@ -190,6 +190,43 @@ export const ReviewPayloadSchema = z
   })
   .strict();
 
+export const CompetitionExamSlugSchema = z.enum([
+  'capf-ac',
+  'cds-english',
+  'afcat',
+  'nda-gat',
+  'upsc-cse',
+  'ssc-cgl',
+  'ssc-chsl',
+  'rrb-ntpc',
+  'state-psc',
+]);
+
+export const CompetitionMockQuerySchema = z
+  .object({
+    seed: z
+      .string()
+      .trim()
+      .regex(/^[1-9]\d{0,8}$/, 'Seed must be a positive integer.')
+      .transform(Number)
+      .optional(),
+    count: z
+      .string()
+      .trim()
+      .regex(/^(?:[5-9]|1\d|2[0-5])$/, 'Count must be between 5 and 25.')
+      .transform(Number)
+      .optional(),
+  })
+  .strict();
+
+export const CompetitionMockGradePayloadSchema = z
+  .object({
+    questionIds: z.array(z.string().regex(QUESTION_ID_REGEX)).min(1).max(25),
+    answers: createAnswersMapSchema(25),
+    telemetry: TelemetryReportPayloadSchema.optional(),
+  })
+  .strict();
+
 export const MistakesResolvePayloadSchema = z
   .object({
     attempts: z
@@ -197,6 +234,7 @@ export const MistakesResolvePayloadSchema = z
         z
           .object({
             day: z.number().int().min(0).max(50),
+            practiceSubject: PracticeTrackParamSchema.optional(),
             answers: createAnswersMapSchema(25),
             submittedAt: z.string().min(4).max(40),
           })
@@ -237,6 +275,7 @@ export const NcertWeakChaptersPayloadSchema = z
         z
           .object({
             day: z.number().int().min(0).max(50),
+            practiceSubject: PracticeTrackParamSchema.optional(),
             answers: createAnswersMapSchema(25),
             submittedAt: z.string().min(4).max(40),
           })
@@ -363,8 +402,9 @@ export function isOriginAllowed(
 export function createCorsMiddleware(allowedOrigins: Set<string>) {
   return (req: Request, res: Response, next: NextFunction) => {
     const origin = req.headers.origin;
+    const trustProxyEnabled = Boolean(req.app && typeof req.app.get === 'function' && req.app.get('trust proxy'));
     const forwardedHost =
-      typeof req.headers['x-forwarded-host'] === 'string'
+      trustProxyEnabled && typeof req.headers['x-forwarded-host'] === 'string'
         ? req.headers['x-forwarded-host'].split(',')[0].trim()
         : undefined;
     const host = forwardedHost || req.headers.host;
@@ -428,6 +468,7 @@ export function createSecurityHeadersMiddleware(isProd = false) {
     if (
       req.path.startsWith('/api/quiz') ||
       req.path.startsWith('/api/cds') ||
+      req.path.startsWith('/api/exams') ||
       req.path.startsWith('/api/practice') ||
       req.path.startsWith('/api/mistakes') ||
       req.path.startsWith('/api/progress') ||

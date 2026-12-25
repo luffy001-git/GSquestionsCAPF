@@ -206,9 +206,21 @@ export function aggregateMistakesAndBookmarks(
     questionMap.set(q.id, q);
   }
 
-  const sortedAttempts = [...attempts].sort(
-    (a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
-  );
+  const parseMs = (raw: string | undefined | null): number => {
+    if (typeof raw !== 'string' || !raw.trim()) return Number.NaN;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : Number.NaN;
+  };
+
+  const sortedAttempts = [...attempts].sort((a, b) => {
+    const ta = parseMs(a.submittedAt);
+    const tb = parseMs(b.submittedAt);
+    const aValid = Number.isFinite(ta);
+    const bValid = Number.isFinite(tb);
+    if (aValid && bValid && ta !== tb) return ta - tb;
+    if (aValid !== bValid) return aValid ? 1 : -1;
+    return 0;
+  });
 
   const submittedSubjectDays = new Set<string>();
   const submittedQuestionIds = new Set<string>();
@@ -249,13 +261,14 @@ export function aggregateMistakesAndBookmarks(
       } else if (existing) {
         wrongStats.set(q.id, {
           ...existing,
+          lastSelectedOption: picked,
           latestOutcomeCorrect: true,
           lastAttemptedAt: att.submittedAt,
         });
       }
     }
-    if (att.day >= 1) {
-      submittedSubjectDays.add(`${inferredSubject ?? 'general-science'}::${att.day}`);
+    if (att.day >= 1 && inferredSubject) {
+      submittedSubjectDays.add(`${inferredSubject}::${att.day}`);
     }
   }
 
@@ -273,13 +286,17 @@ export function aggregateMistakesAndBookmarks(
     const isWrong = Boolean(stats && stats.wrongCount > 0);
     const isBookmarked = bookmarkSet.has(qId);
 
-    // Check whether the user mastered this mistake AFTER their most recent wrong attempt
-    const masteredTimestamp = extras.masteredAt[qId];
+    // Check whether the user explicitly mastered this mistake AT OR AFTER their most recent wrong attempt.
+    // Missing or invalid masteredAt timestamps must never override a valid wrong attempt.
+    const masteredTimestamp = Object.prototype.hasOwnProperty.call(extras.masteredAt, qId)
+      ? extras.masteredAt[qId]
+      : undefined;
+    const masteredMs = parseMs(masteredTimestamp);
+    const lastWrongMs = stats ? parseMs(stats.lastWrongAt) : Number.NaN;
     const masteredExplicitlyAfterLastWrong =
       masteredSet.has(qId) &&
       (!stats ||
-        !masteredTimestamp ||
-        new Date(masteredTimestamp).getTime() >= new Date(stats.lastWrongAt).getTime());
+        (Number.isFinite(masteredMs) && (!Number.isFinite(lastWrongMs) || masteredMs >= lastWrongMs)));
 
     const isMastered = Boolean(
       isWrong && (masteredExplicitlyAfterLastWrong || stats?.latestOutcomeCorrect)
@@ -403,7 +420,9 @@ export function gradeMistakesDrillSession(
   let runningDrillCutoff = 0;
 
   const reviews: QuestionReviewItem[] = questions.map((q, idx) => {
-    const rawSelected = answers[q.id];
+    const rawSelected = Object.prototype.hasOwnProperty.call(answers, q.id)
+      ? answers[q.id]
+      : null;
     const selectedOption: OptionKey | null =
       rawSelected === 'A' || rawSelected === 'B' || rawSelected === 'C' || rawSelected === 'D'
         ? rawSelected

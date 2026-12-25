@@ -11,6 +11,7 @@ import {
   BookOpenCheck,
   BookmarkCheck,
   CalendarDays,
+  LayoutGrid,
   LogIn,
   LogOut,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { auth, browserPopupRedirectResolver, googleAuthProvider } from './lib/fi
 import { classifyFirebaseAuthError } from './lib/authErrors';
 import {
   fetchDaySession,
+  fetchExamCatalog,
   fetchGardenPreset,
   fetchSessionBlueprints,
   gradeDayQuiz,
@@ -35,6 +37,12 @@ import {
 import { GardenSoundEngine } from './lib/gardenAudio';
 import { makeSessionKey } from './data/subjectCurricula';
 import { PAPER_ONE_SUBJECTS } from './data/subjects';
+import {
+  EXAM_CATALOG,
+  type CompetitionExamSlug,
+  type CompetitionMockAttemptRecord,
+  type ExamCatalogEntryWithPool,
+} from './data/examCatalog';
 import {
   applyDrillMasteryToExtras,
   clearStudyExtras,
@@ -90,19 +98,22 @@ import { QuizSessionView } from './components/QuizSessionView';
 import { ProgressDashboard } from './components/ProgressDashboard';
 import { MistakesBookmarksView } from './components/MistakesBookmarksView';
 import { CapfPaperTwoView } from './components/CapfPaperTwoView';
+import { ExamsHubView } from './components/ExamsHubView';
+import { CompetitionMockView } from './components/CompetitionMockView';
 import {
   EDITORIAL_EASE,
   ScrollProgressRibbon,
   ScrollToTopCompass,
 } from './components/ScrollMotionPrimitives';
 
-type AppTab = 'calendar' | 'practice' | 'progress' | 'mistakes';
+type AppTab = 'exams' | 'calendar' | 'practice' | 'progress' | 'mistakes';
 
 const ACTIVE_EXAM_STORAGE_KEY = 'knowmetry_active_exam_v1';
 const ACTIVE_CAPF_PAPER_STORAGE_KEY = 'knowmetry_active_capf_paper_v1';
 const ACTIVE_SUBJECT_STORAGE_KEY = 'knowmetry_active_subject_v1';
 const GARDEN_PREFS_STORAGE_KEY = 'knowmetry_garden_prefs_v1';
 const PAPER_TWO_STORAGE_PREFIX = 'knowmetry_capf_p2_v1:';
+const COMPETITION_MOCKS_STORAGE_PREFIX = 'knowmetry_competition_mocks_v1:';
 const VALID_SUBJECT_SET = new Set<string>(PAPER_ONE_SUBJECTS.map((s) => s.slug));
 
 function loadStoredGardenPrefs(): {
@@ -154,8 +165,48 @@ function clearPaperTwoStorage(ownerUid?: string | null): void {
     if (typeof window === 'undefined' || !window.localStorage) return;
     if (ownerUid) {
       window.localStorage.removeItem(`${PAPER_TWO_STORAGE_PREFIX}${ownerUid}`);
+      window.localStorage.removeItem(`${COMPETITION_MOCKS_STORAGE_PREFIX}${ownerUid}`);
     }
     window.localStorage.removeItem(`${PAPER_TWO_STORAGE_PREFIX}guest`);
+    window.localStorage.removeItem(`${COMPETITION_MOCKS_STORAGE_PREFIX}guest`);
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+function loadCompetitionMockAttempts(ownerUid: string | null): CompetitionMockAttemptRecord[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(
+      `${COMPETITION_MOCKS_STORAGE_PREFIX}${ownerUid ?? 'guest'}`
+    );
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CompetitionMockAttemptRecord =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as CompetitionMockAttemptRecord).id === 'string' &&
+        typeof (item as CompetitionMockAttemptRecord).examSlug === 'string' &&
+        typeof (item as CompetitionMockAttemptRecord).totalQuestions === 'number' &&
+        typeof (item as CompetitionMockAttemptRecord).score === 'number'
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveCompetitionMockAttempts(
+  ownerUid: string | null,
+  records: readonly CompetitionMockAttemptRecord[]
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      `${COMPETITION_MOCKS_STORAGE_PREFIX}${ownerUid ?? 'guest'}`,
+      JSON.stringify(records.slice(-100))
+    );
   } catch {
     // Ignore storage access restrictions
   }
@@ -224,7 +275,7 @@ function saveStoredActiveSubject(subject: PaperOneSubjectSlug): void {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<AppTab>('calendar');
+  const [activeTab, setActiveTab] = useState<AppTab>('exams');
   const [activeExam, setActiveExam] = useState<ExamId>(() => loadStoredActiveExam());
   const [activeCapfPaper, setActiveCapfPaper] = useState<CapfPaperId>(() =>
     loadStoredCapfPaper()
@@ -233,6 +284,15 @@ export default function App() {
     loadStoredActiveSubject()
   );
   const [activeDay, setActiveDay] = useState<number>(1);
+  const [activeMockExamSlug, setActiveMockExamSlug] = useState<CompetitionExamSlug | null>(null);
+  const [examCatalog, setExamCatalog] = useState<ExamCatalogEntryWithPool[]>(() =>
+    EXAM_CATALOG.map((entry) => ({ ...entry, questionPoolCount: 0 }))
+  );
+  const [examCatalogLoading, setExamCatalogLoading] = useState<boolean>(true);
+  const [totalVerifiedQuestions, setTotalVerifiedQuestions] = useState<number>(0);
+  const [competitionMockAttempts, setCompetitionMockAttempts] = useState<
+    CompetitionMockAttemptRecord[]
+  >(() => loadCompetitionMockAttempts(null));
 
   const effectiveTrack: PracticeTrackSlug =
     activeExam === 'cds' ? 'cds-english' : activeSubject;
@@ -306,7 +366,8 @@ export default function App() {
       setSessionEpoch(nextEpoch);
 
       if (clearActiveView) {
-        setActiveTab('calendar');
+        setActiveTab('exams');
+        setActiveMockExamSlug(null);
         setActiveDay(1);
         setPendingReviewAttempt(null);
         setPendingMistakesChapter(null);
@@ -326,9 +387,11 @@ export default function App() {
         const nextExtras = loadStudyExtras(nextUid);
         studyExtrasRef.current = nextExtras;
         setStudyExtras(nextExtras);
+        setCompetitionMockAttempts(loadCompetitionMockAttempts(nextUid));
       } else {
         studyExtrasRef.current = EMPTY_STUDY_EXTRAS;
         setStudyExtras(EMPTY_STUDY_EXTRAS);
+        setCompetitionMockAttempts([]);
       }
 
       return nextEpoch;
@@ -360,6 +423,68 @@ export default function App() {
   const handleSelectSubject = useCallback((subject: PaperOneSubjectSlug) => {
     setActiveSubject(subject);
     saveStoredActiveSubject(subject);
+  }, []);
+
+  const handleOpenDedicatedExam = useCallback(
+    (examId: ExamId, paper?: CapfPaperId) => {
+      setActiveMockExamSlug(null);
+      setActiveExam(examId);
+      saveStoredActiveExam(examId);
+      if (examId === 'capf') {
+        const nextPaper = paper ?? 'paper-1';
+        setActiveCapfPaper(nextPaper);
+        saveStoredCapfPaper(nextPaper);
+      }
+      setPendingReviewAttempt(null);
+      setPendingMistakesChapter(null);
+      setMistakesDrillActive(false);
+      setActiveTab('calendar');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+
+  const handleStartCompetitionMock = useCallback((slug: CompetitionExamSlug) => {
+    setPendingReviewAttempt(null);
+    setMistakesDrillActive(false);
+    setActiveMockExamSlug(slug);
+    setActiveTab('exams');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleCompleteCompetitionMock = useCallback(
+    (record: CompetitionMockAttemptRecord) => {
+      const ownerUid = activeUidRef.current;
+      setCompetitionMockAttempts((prev) => {
+        const next = [...prev, record];
+        saveCompetitionMockAttempts(ownerUid, next);
+        return next;
+      });
+    },
+    []
+  );
+
+  // 0. Load multi-exam catalog & verified pool counts
+  useEffect(() => {
+    const controller = new AbortController();
+    setExamCatalogLoading(true);
+    fetchExamCatalog(controller.signal)
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (Array.isArray(data.exams) && data.exams.length > 0) {
+          setExamCatalog(data.exams);
+        }
+        if (typeof data.totalVerifiedQuestions === 'number') {
+          setTotalVerifiedQuestions(data.totalVerifiedQuestions);
+        }
+      })
+      .catch(() => {
+        // Keep static catalog visible if offline
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setExamCatalogLoading(false);
+      });
+    return () => controller.abort();
   }, []);
 
   // 1. Load 50-day syllabus blueprints for the active exam/subject track
@@ -513,6 +638,7 @@ export default function App() {
         const nextExtras = loadStudyExtras(nextUid);
         studyExtrasRef.current = nextExtras;
         setStudyExtras(nextExtras);
+        setCompetitionMockAttempts(loadCompetitionMockAttempts(nextUid));
       }
 
       if (nextUser) {
@@ -633,6 +759,7 @@ export default function App() {
         setDrafts({});
         setAttempts([]);
         setStudyExtras(EMPTY_STUDY_EXTRAS);
+        setCompetitionMockAttempts([]);
       } else {
         const local = loadLocalStudyData();
         const guestExtras = loadStudyExtras(null);
@@ -642,6 +769,7 @@ export default function App() {
         setDrafts(local.drafts);
         setAttempts(local.attempts);
         setStudyExtras(guestExtras);
+        setCompetitionMockAttempts(loadCompetitionMockAttempts(null));
       }
     });
 
@@ -831,6 +959,9 @@ export default function App() {
       const key = makeSessionKey(track, day);
 
       if (user && expectedUid) {
+        if (graded.telemetry) {
+          attemptTelemetryRef.current.set(storedAttempt.id, graded.telemetry);
+        }
         await persistQuizAttemptToFirestore(expectedUid, storedAttempt);
         if (graded.telemetry && assertSessionActive()) {
           void persistAttemptTelemetryToFirestore(
@@ -1082,6 +1213,12 @@ export default function App() {
     icon: React.ReactNode;
   }> = [
     {
+      id: 'exams',
+      label: 'Exams',
+      mobileLabel: 'Exams',
+      icon: <LayoutGrid className="w-[18px] h-[18px]" strokeWidth={1.85} />,
+    },
+    {
       id: 'calendar',
       label: 'Calendar',
       mobileLabel: 'Calendar',
@@ -1107,10 +1244,25 @@ export default function App() {
     },
   ];
 
-  // Hide global mobile bottom tab bar during active objective practice or mistakes drill so the session thumb bar owns the bottom 58px
+  const capfAttemptCount = useMemo(
+    () => attempts.filter((a) => (a.examId ?? 'capf') === 'capf').length,
+    [attempts]
+  );
+  const cdsAttemptCount = useMemo(
+    () => attempts.filter((a) => a.examId === 'cds').length,
+    [attempts]
+  );
+
+  // Hide global mobile bottom tab bar during active objective practice, competition mocks, or mistakes drill
   const isInActiveObjectiveQuiz = activeTab === 'practice' && !isCapfPaperTwoActive;
-  const showMobileBottomNav = !isInActiveObjectiveQuiz && !mistakesDrillActive;
-  const showWorkspaceSwitcher = !isInActiveObjectiveQuiz && !mistakesDrillActive;
+  const isInActiveCompetitionMock = activeTab === 'exams' && activeMockExamSlug !== null;
+  const showMobileBottomNav =
+    !isInActiveObjectiveQuiz && !isInActiveCompetitionMock && !mistakesDrillActive;
+  const showWorkspaceSwitcher =
+    activeTab !== 'exams' &&
+    !isInActiveObjectiveQuiz &&
+    !isInActiveCompetitionMock &&
+    !mistakesDrillActive;
   const workspaceScopeKey = buildWorkspaceScopeKey(user?.uid ?? null, sessionEpoch);
   const activeGardenTheme = GARDEN_THEMES[gardenPreset.theme] ?? GARDEN_THEMES.sakura;
   const gardenIsLight = activeGardenTheme.isLight;
@@ -1132,7 +1284,7 @@ export default function App() {
       <div className="relative min-h-screen bg-transparent text-[#23211E] flex flex-col">
         <AsciiTreeBackground
           preset={gardenPreset}
-          subdued={isInActiveObjectiveQuiz || mistakesDrillActive}
+          subdued={isInActiveObjectiveQuiz || isInActiveCompetitionMock || mistakesDrillActive}
           gustTrigger={gardenGustTrigger}
           soundEngine={gardenSoundRef.current}
         />
@@ -1148,7 +1300,8 @@ export default function App() {
             href={import.meta.env.BASE_URL}
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('calendar');
+              setActiveMockExamSlug(null);
+              setActiveTab('exams');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             aria-label="KNOWMETRY Home"
@@ -1187,7 +1340,12 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    if (item.id === 'exams') {
+                      setActiveMockExamSlug(null);
+                    }
+                    setActiveTab(item.id);
+                  }}
                   aria-current={isActive ? 'page' : undefined}
                   aria-label={item.label}
                   className={`min-h-[38px] px-1 py-1.5 whitespace-nowrap shrink-0 cursor-pointer border-b-2 transition-colors ${
@@ -1282,8 +1440,20 @@ export default function App() {
               <div
                 className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F3F1EC]/95 border border-[#E6E2DA] shrink-0"
                 role="tablist"
-                aria-label="Select UPSC Exam"
+                aria-label="Select Exam Workspace"
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveMockExamSlug(null);
+                    setActiveTab('exams');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-medium text-[#5E5952] hover:text-[#23211E] hover:bg-white/70 whitespace-nowrap cursor-pointer transition-colors touch-manipulation inline-flex items-center gap-1.5"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>All Exams</span>
+                </button>
                 <button
                   type="button"
                   role="tab"
@@ -1399,6 +1569,41 @@ export default function App() {
             animate={{ opacity: 1 }}
             transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
           >
+            {activeTab === 'exams' && !activeMockExamSlug && (
+              <ExamsHubView
+                exams={examCatalog}
+                totalVerifiedQuestions={totalVerifiedQuestions}
+                loading={examCatalogLoading}
+                mockAttempts={competitionMockAttempts}
+                capfAttemptCount={capfAttemptCount}
+                cdsAttemptCount={cdsAttemptCount}
+                onStartMock={handleStartCompetitionMock}
+                onOpenDedicatedExam={handleOpenDedicatedExam}
+                gardenIsLight={gardenIsLight}
+              />
+            )}
+
+            {activeTab === 'exams' && activeMockExamSlug && (
+              <CompetitionMockView
+                key={`mock-${activeMockExamSlug}-${workspaceScopeKey}`}
+                examSlug={activeMockExamSlug}
+                getAuthToken={getOptionalAuthToken}
+                bookmarkedIds={studyExtras.bookmarkedIds}
+                onToggleBookmark={handleToggleBookmark}
+                onCompleteMock={handleCompleteCompetitionMock}
+                onBackToExams={() => {
+                  setActiveMockExamSlug(null);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onOpenProgress={() => {
+                  setActiveMockExamSlug(null);
+                  setActiveTab('progress');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                gardenIsLight={gardenIsLight}
+              />
+            )}
+
             {activeTab === 'calendar' && (
               <CalendarView
                 key={`${activeExam}-${workspaceScopeKey}`}
@@ -1413,7 +1618,7 @@ export default function App() {
               />
             )}
 
-            {activeTab !== 'calendar' && (
+            {activeTab !== 'calendar' && activeTab !== 'exams' && (
               <div
                 className={
                   gardenIsLight || activeTab === 'practice'
@@ -1545,20 +1750,24 @@ export default function App() {
               </span>
               <span className="sr-only">KNOWMETRY </span>
               © {new Date().getFullYear()} ·{' '}
-              {activeExam === 'cds'
-                ? 'UPSC CDS (English)'
-                : isCapfPaperTwoActive
-                  ? 'UPSC CAPF (AC) Paper II'
-                  : 'UPSC CAPF (AC) Paper I'}
+              {activeTab === 'exams'
+                ? `Multi-Exam Test Window (${examCatalog.length} exams)`
+                : activeExam === 'cds'
+                  ? 'UPSC CDS (English)'
+                  : isCapfPaperTwoActive
+                    ? 'UPSC CAPF (AC) Paper II'
+                    : 'UPSC CAPF (AC) Paper I'}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-5">
             <span className="font-mono tabular-nums">
-              {activeExam === 'cds'
-                ? '+0.833 correct · −0.277 incorrect · 0 unattempted'
-                : isCapfPaperTwoActive
-                  ? '200 Marks · 3 Hours'
-                  : '+2.00 correct · −0.67 incorrect · 0 unattempted'}
+              {activeTab === 'exams'
+                ? 'Exam-specific negative marking · Dynamic cutoffs'
+                : activeExam === 'cds'
+                  ? '+0.833 correct · −0.277 incorrect · 0 unattempted'
+                  : isCapfPaperTwoActive
+                    ? '200 Marks · 3 Hours'
+                    : '+2.00 correct · −0.67 incorrect · 0 unattempted'}
             </span>
           </div>
         </div>
@@ -1568,7 +1777,7 @@ export default function App() {
       {showMobileBottomNav && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-[max(10px,env(safe-area-inset-bottom))] inset-x-3 mx-auto max-w-[400px] z-30 h-[56px] rounded-full p-1 apple-glass-dock grid grid-cols-4 items-center gap-0.5 transition-[box-shadow,background] duration-300"
+          className="md:hidden fixed bottom-[max(10px,env(safe-area-inset-bottom))] inset-x-2.5 mx-auto max-w-[420px] z-30 h-[56px] rounded-full p-1 apple-glass-dock grid grid-cols-5 items-center gap-0.5 transition-[box-shadow,background] duration-300"
         >
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
@@ -1576,7 +1785,12 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => {
+                  if (item.id === 'exams') {
+                    setActiveMockExamSlug(null);
+                  }
+                  setActiveTab(item.id);
+                }}
                 aria-label={item.label}
                 aria-current={isActive ? 'page' : undefined}
                 className="relative h-full px-1 flex flex-col items-center justify-center gap-0.5 rounded-full cursor-pointer touch-manipulation select-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#254D34]"
@@ -1628,7 +1842,7 @@ export default function App() {
       )}
       <ScrollToTopCompass
         gardenIsLight={gardenIsLight}
-        hidden={isInActiveObjectiveQuiz || mistakesDrillActive}
+        hidden={isInActiveObjectiveQuiz || isInActiveCompetitionMock || mistakesDrillActive}
       />
     </div>
     </MotionConfig>
