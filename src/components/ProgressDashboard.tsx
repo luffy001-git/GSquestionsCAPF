@@ -125,8 +125,8 @@ export const ProgressDashboard: React.FC<ProgressDashboardProps> = ({
           </h1>
           <p className="text-sm text-[#5E5952] leading-relaxed max-w-md mx-auto">
             {isCds
-              ? 'Your projected 100-mark CDS English score, topic accuracy across grammar, vocabulary, ordering, and comprehension, and study streak will appear here after your first 20-question session.'
-              : 'Your real-time accuracy, daily scores, subject mastery, weak topics, and study streak will appear here immediately after you submit your first 20-question session.'}
+              ? 'Submit a session to see your projected score and accuracy.'
+              : 'Submit a session to see your score, accuracy, and streak.'}
           </p>
         </div>
         <button

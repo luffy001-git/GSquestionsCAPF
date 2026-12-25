@@ -1878,7 +1878,7 @@ export default function App() {
               <span className="sr-only">KNOWMETRY </span>
               © {new Date().getFullYear()} ·{' '}
               {activeTab === 'exams'
-                ? `Multi-Exam Test Window (${examCatalog.length} exams)`
+                ? `${examCatalog.length} exams`
                 : activeExam === 'cds'
                   ? 'UPSC CDS (English)'
                   : isCapfPaperTwoActive
@@ -1889,12 +1889,12 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-5">
             <span className="font-mono tabular-nums">
               {activeTab === 'exams'
-                ? 'Exam-specific negative marking · Dynamic cutoffs'
+                ? '50-day plans · Official PYQs'
                 : activeExam === 'cds'
-                  ? '+0.833 correct · −0.277 incorrect · 0 unattempted'
+                  ? '+0.83 / −0.28'
                   : isCapfPaperTwoActive
                     ? '200 Marks · 3 Hours'
-                    : '+2.00 correct · −0.67 incorrect · 0 unattempted'}
+                    : '+2 / −0.67'}
             </span>
           </div>
         </div>

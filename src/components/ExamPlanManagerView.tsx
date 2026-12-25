@@ -295,25 +295,27 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
                 gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
               }`}
             >
-              {activeExam.categoryLabel} · {activeExam.body} · {activeExam.markingScheme.label}
+              {activeExam.categoryLabel}
+              {activeExam.body !== activeExam.categoryLabel ? ` · ${activeExam.body}` : ''} · +
+              {activeExam.markingScheme.positiveMarks.toFixed(
+                activeExam.markingScheme.positiveMarks % 1 === 0 ? 0 : 2
+              )}{' '}
+              / −{activeExam.markingScheme.negativePenalty.toFixed(2)}
             </p>
             <h1
               className={`font-display text-2xl sm:text-3xl font-semibold tracking-tight ${
                 gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
               }`}
             >
-              {activeExam.name} — 50-Day Tough Plan
+              {activeExam.name}
             </h1>
             <p
-              className={`text-sm leading-relaxed ${
-                gardenIsLight ? 'text-[#4F4B45]' : 'text-[#DDD2D5]'
+              className={`text-sm ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
               }`}
             >
-              Daily {activeExam.mockQuestionCount}-question sessions calibrated with varied option
-              formats, zero duplicate choices, dynamic 3PL cutoffs, and{' '}
-              {curatedPyqCount > 0
-                ? `${curatedPyqCount} verified official PYQ anchors rotated across the 50 days.`
-                : 'high-difficulty audited questions across the complete syllabus.'}
+              50 days · {activeExam.mockQuestionCount} Qs/day · {activeExam.mockDurationMin} min
+              {curatedPyqCount > 0 ? ` · ${curatedPyqCount} curated PYQs` : ''}
             </p>
           </div>
 
@@ -339,7 +341,7 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
                     : 'bg-white/10 border-white/16 text-[#FAF3F4] hover:bg-white/16'
                 }`}
               >
-                Random Mock Set
+                Random Mock
               </button>
               {activeExam.dedicatedExamId && onOpenDedicatedCalendar && (
                 <button
@@ -351,7 +353,7 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
                       : 'bg-white/8 border-white/14 text-[#BDD9EE] hover:bg-white/14'
                   }`}
                 >
-                  Open Full Subject Calendar
+                  Subject Calendar
                 </button>
               )}
             </div>
@@ -367,10 +369,10 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
           <div className="flex-1 space-y-2">
             <div className="flex items-center justify-between text-xs font-mono tabular-nums">
               <span className={gardenIsLight ? 'text-[#23211E] font-medium' : 'text-[#FAF3F4] font-medium'}>
-                <AnimatedCounter value={completedCount} /> / 50 Days Completed ({completionPct}%)
+                <AnimatedCounter value={completedCount} /> / 50 days ({completionPct}%)
               </span>
               <span className={gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'}>
-                {activeExam.mockQuestionCount * 50} Total Scheduled Qs
+                {(activeExam.mockQuestionCount * 50).toLocaleString()} Qs
               </span>
             </div>
             <div
@@ -489,7 +491,7 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
                       : 'bg-white/10 text-[#D6C9CD] hover:text-white'
                 }`}
               >
-                {ph.label} ({ph.range[0]}–{ph.range[1]})
+                {ph.label.split(' · ')[0]} ({ph.range[0]}–{ph.range[1]})
               </button>
             );
           })}
@@ -502,7 +504,7 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
                 { id: 'all', label: 'All' },
                 { id: 'pending', label: 'Pending' },
                 { id: 'completed', label: 'Completed' },
-                { id: 'pyq', label: 'With Official PYQs' },
+                { id: 'pyq', label: 'PYQs' },
               ] as const
             ).map((st) => (
               <button
@@ -677,7 +679,7 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
                               gardenIsLight ? 'text-[#864427] font-semibold' : 'text-[#F3B99E] font-semibold'
                             }
                           >
-                            {item.curatedPyqCount} Official PYQ{item.curatedPyqCount === 1 ? '' : 's'}
+                            {item.curatedPyqCount} PYQ{item.curatedPyqCount === 1 ? '' : 's'}
                           </span>
                         </>
                       )}
@@ -688,7 +690,6 @@ export const ExamPlanManagerView: React.FC<ExamPlanManagerViewProps> = ({
                         gardenIsLight ? 'text-[#6E685F]' : 'text-[#C8BBC0]'
                       }`}
                     >
-                      Formats:{' '}
                       {item.formatVariety
                         .slice(0, 4)
                         .map((f) => FORMAT_LABELS[f] ?? f)

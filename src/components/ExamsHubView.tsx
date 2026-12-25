@@ -193,8 +193,12 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
               >
                 {exam.categoryLabel}
               </span>
-              <span aria-hidden="true">·</span>
-              <span>{exam.body}</span>
+              {exam.body !== exam.categoryLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{exam.body}</span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">
                 {exam.questionPoolCount.toLocaleString()} Qs
@@ -281,13 +285,12 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
               }`}
             >
               <span>
-                50-Day Plan:{' '}
                 <strong className={gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'}>
                   {completedDays}/50
-                </strong>
-                {recordedCount > 0 ? ` · ${recordedCount} run${recordedCount === 1 ? '' : 's'}` : ''}
+                </strong>{' '}
+                days{recordedCount > 0 ? ` · ${recordedCount} run${recordedCount === 1 ? '' : 's'}` : ''}
               </span>
-              {lastDate && <span className="truncate">Last {lastDate}</span>}
+              {lastDate && <span className="truncate">{lastDate}</span>}
             </div>
             <div
               className={`h-1.5 w-full rounded-full overflow-hidden ${
@@ -383,13 +386,6 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
       >
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
-            <p
-              className={`text-xs font-medium ${
-                gardenIsLight ? 'text-[#5E5952]' : 'text-[#D6C9CD]'
-              }`}
-            >
-              Multi-Exam Test Window · Server-Verified Marking Schemes
-            </p>
             <h1
               className={`font-display text-2xl sm:text-4xl font-semibold tracking-tight leading-tight text-balance ${
                 gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
@@ -398,14 +394,11 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
               Competitive Exam Test Series
             </h1>
             <p
-              className={`text-sm sm:text-base leading-relaxed ${
-                gardenIsLight ? 'text-[#4F4B45]' : 'text-[#DDD2D5]'
+              className={`text-sm leading-relaxed ${
+                gardenIsLight ? 'text-[#5E5952]' : 'text-[#DDD2D5]'
               }`}
             >
-              Every exam ships its own tough 50-day plan with diverse question formats,
-              distinct answer options, and verified official PYQs
-              {curatedPyqTotal > 0 ? ` (${curatedPyqTotal} curated multi-exam PYQs added)` : ''}.
-              Pin your active exams below and track completion day by day.
+              50-day tough plans · Official PYQs{curatedPyqTotal > 0 ? ` (+${curatedPyqTotal} curated)` : ''}
             </p>
           </div>
 
@@ -543,19 +536,14 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                 : 'bg-[#16201A]/95 border-[#A8DFBA]/28'
             }`}
           >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2
-                id="my-active-plans-heading"
-                className={`font-display text-lg font-semibold tracking-tight ${
-                  gardenIsLight ? 'text-[#1D3E2A]' : 'text-[#FAF3F4]'
-                }`}
-              >
-                My Active 50-Day Plans ({enrolledExams.length})
-              </h2>
-              <p className={`text-xs ${gardenIsLight ? 'text-[#4F6356]' : 'text-[#C2F0D1]/85'}`}>
-                Quick jump to your pinned exam schedules
-              </p>
-            </div>
+            <h2
+              id="my-active-plans-heading"
+              className={`font-display text-lg font-semibold tracking-tight ${
+                gardenIsLight ? 'text-[#1D3E2A]' : 'text-[#FAF3F4]'
+              }`}
+            >
+              My Active Plans ({enrolledExams.length})
+            </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {enrolledExams.map((exam) => {
                 const completed = attemptsByExam.get(exam.slug)?.completedDays.size ?? 0;
@@ -664,13 +652,8 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                     gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
                   }`}
                 >
-                  Dedicated 50-Day Exam Series
+                  Primary Series
                 </h2>
-                <p
-                  className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#EAE1E4]'}`}
-                >
-                  Full topic-wise daily calendars, tough 50-day plans, and verified keys
-                </p>
               </div>
               <div
                 key={`ded-${category}-${query}`}
@@ -696,13 +679,8 @@ export const ExamsHubView: React.FC<ExamsHubViewProps> = ({
                     gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
                   }`}
                 >
-                  Multi-Exam 50-Day Plans & Mock Window
+                  More Exams
                 </h2>
-                <p
-                  className={`text-xs ${gardenIsLight ? 'text-[#5E5952]' : 'text-[#EAE1E4]'}`}
-                >
-                  Curated official PYQs + Exam-Hard 50-day plans for every competition
-                </p>
               </div>
               <div
                 key={`shared-${category}-${query}`}

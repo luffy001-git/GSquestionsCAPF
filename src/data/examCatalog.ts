@@ -101,8 +101,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'Defence',
     coverageMode: 'dedicated-bank',
     coverageLabel: '50-day full series · Paper I & II',
-    description:
-      'Complete Paper I objective plan across Mental Ability, General Science, Polity & Economy, History, and Geography plus the Paper II descriptive writing studio.',
+    description: 'Paper I objective series + Paper II descriptive studio.',
     mockQuestionCount: 20,
     mockDurationMin: 20,
     markingScheme: {
@@ -132,8 +131,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'Defence',
     coverageMode: 'dedicated-bank',
     coverageLabel: '50-day full series · 13 formats',
-    description:
-      'Focused daily English practice covering spotting errors, sentence improvement, vocabulary, idioms, PQRS/S1–S6 ordering, cloze passages, and reading comprehension.',
+    description: 'Daily English drill across 13 official question formats.',
     mockQuestionCount: 20,
     mockDurationMin: 20,
     markingScheme: {
@@ -158,8 +156,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'Defence',
     coverageMode: 'shared-syllabus',
     coverageLabel: 'Shared syllabus mock · +3 / −1',
-    description:
-      'Timed mixed objective sets built from verified reasoning, English, general science, history, geography, and polity questions using the AFCAT marking scheme.',
+    description: 'Timed mixed sets with AFCAT negative marking.',
     mockQuestionCount: 20,
     mockDurationMin: 16,
     markingScheme: {
@@ -188,8 +185,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'Defence',
     coverageMode: 'shared-syllabus',
     coverageLabel: 'Shared syllabus mock · +4 / −1.33',
-    description:
-      'General Ability Test practice blending English usage with physics-chemistry-biology, Indian history, geography, and polity under NDA negative marking.',
+    description: 'English, science, and GS under NDA marking.',
     mockQuestionCount: 20,
     mockDurationMin: 20,
     markingScheme: {
@@ -217,8 +213,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'UPSC',
     coverageMode: 'shared-syllabus',
     coverageLabel: 'Shared syllabus mock · +2 / −0.67',
-    description:
-      'Core General Studies foundation sets across Constitution & Economy, Modern/Ancient History, Indian & World Geography, and Science & Environment.',
+    description: 'Core General Studies sets built for Prelims pressure.',
     mockQuestionCount: 20,
     mockDurationMin: 24,
     markingScheme: {
@@ -245,8 +240,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'SSC',
     coverageMode: 'shared-syllabus',
     coverageLabel: 'Shared syllabus mock · +2 / −0.50',
-    description:
-      'Fast-paced Tier I objective practice combining reasoning & quant, English comprehension, general science, history, geography, and polity.',
+    description: 'Fast Tier I sets for speed and accuracy.',
     mockQuestionCount: 20,
     mockDurationMin: 12,
     markingScheme: {
@@ -275,8 +269,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'SSC',
     coverageMode: 'shared-syllabus',
     coverageLabel: 'Shared syllabus mock · +2 / −0.50',
-    description:
-      'Sprint mock tests covering reasoning, English grammar & vocabulary, everyday science, and general awareness under SSC Tier I negative marking.',
+    description: 'Sprint drills calibrated for Tier I cutoffs.',
     mockQuestionCount: 20,
     mockDurationMin: 12,
     markingScheme: {
@@ -305,8 +298,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'Railways',
     coverageMode: 'shared-syllabus',
     coverageLabel: 'Shared syllabus mock · +1 / −0.33',
-    description:
-      'General Awareness, Science, and Mental Ability CBT 1 practice tests scored with the official Railway Recruitment Board one-third penalty.',
+    description: 'CBT 1 sets scored with one-third negative marking.',
     mockQuestionCount: 20,
     mockDurationMin: 18,
     markingScheme: {
@@ -334,8 +326,7 @@ export const EXAM_CATALOG: readonly ExamCatalogEntry[] = [
     categoryLabel: 'State PSC',
     coverageMode: 'shared-syllabus',
     coverageLabel: 'Shared syllabus mock · +1 / −0.33',
-    description:
-      'Balanced General Studies sets designed for UPPSC, BPSC, MPPSC, RAS, and other state civil service preliminary exams using shared NCERT-linked topics.',
+    description: 'NCERT-linked GS for UPPSC, BPSC, MPPSC, and RAS.',
     mockQuestionCount: 20,
     mockDurationMin: 20,
     markingScheme: {

@@ -444,7 +444,10 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
                 {planDay && intensity === 'tough' && (
                   <Flame className="w-3.5 h-3.5 text-[#864427] inline" aria-hidden="true" />
                 )}
-                <span>· {exam.markingScheme.label}</span>
+                <span>
+                  · +{exam.markingScheme.positiveMarks.toFixed(exam.markingScheme.positiveMarks % 1 === 0 ? 0 : 2)} / −
+                  {exam.markingScheme.negativePenalty.toFixed(2)}
+                </span>
               </span>
             </h1>
           </div>

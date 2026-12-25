@@ -138,7 +138,7 @@ export const QuizReviewView: React.FC<QuizReviewViewProps> = ({
                     ? getSubjectMeta(result.practiceSubject).shortName
                     : 'Subject Practice')
                 : `${result.practiceSubject ? `${getSubjectMeta(result.practiceSubject).shortName} · ` : ''}Day ${String(result.day).padStart(2, '0')}`}{' '}
-              · {attemptMeta ? `Attempt #${attemptMeta.attemptNumber}` : 'Server-Verified Result'} ·{' '}
+              · {attemptMeta ? `Attempt #${attemptMeta.attemptNumber}` : 'Result'} ·{' '}
               {(() => {
                 const d = new Date(attemptMeta?.submittedAt ?? result.gradedAt);
                 return Number.isFinite(d.getTime()) ? d.toLocaleString() : 'Date unavailable';
