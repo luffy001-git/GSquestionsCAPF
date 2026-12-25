@@ -43,6 +43,7 @@ import {
   type CompetitionMockAttemptRecord,
   type ExamCatalogEntryWithPool,
 } from './data/examCatalog';
+import type { PlanIntensity } from './data/multiExamPlans';
 import {
   applyDrillMasteryToExtras,
   clearStudyExtras,
@@ -99,6 +100,7 @@ import { ProgressDashboard } from './components/ProgressDashboard';
 import { MistakesBookmarksView } from './components/MistakesBookmarksView';
 import { CapfPaperTwoView } from './components/CapfPaperTwoView';
 import { ExamsHubView } from './components/ExamsHubView';
+import { ExamPlanManagerView } from './components/ExamPlanManagerView';
 import { CompetitionMockView } from './components/CompetitionMockView';
 import {
   EDITORIAL_EASE,
@@ -114,6 +116,8 @@ const ACTIVE_SUBJECT_STORAGE_KEY = 'knowmetry_active_subject_v1';
 const GARDEN_PREFS_STORAGE_KEY = 'knowmetry_garden_prefs_v1';
 const PAPER_TWO_STORAGE_PREFIX = 'knowmetry_capf_p2_v1:';
 const COMPETITION_MOCKS_STORAGE_PREFIX = 'knowmetry_competition_mocks_v1:';
+const ENROLLED_EXAMS_STORAGE_PREFIX = 'knowmetry_enrolled_exams_v1:';
+const VALID_EXAM_SLUGS = new Set<string>(EXAM_CATALOG.map((e) => e.slug));
 const VALID_SUBJECT_SET = new Set<string>(PAPER_ONE_SUBJECTS.map((s) => s.slug));
 
 function loadStoredGardenPrefs(): {
@@ -166,9 +170,44 @@ function clearPaperTwoStorage(ownerUid?: string | null): void {
     if (ownerUid) {
       window.localStorage.removeItem(`${PAPER_TWO_STORAGE_PREFIX}${ownerUid}`);
       window.localStorage.removeItem(`${COMPETITION_MOCKS_STORAGE_PREFIX}${ownerUid}`);
+      window.localStorage.removeItem(`${ENROLLED_EXAMS_STORAGE_PREFIX}${ownerUid}`);
     }
     window.localStorage.removeItem(`${PAPER_TWO_STORAGE_PREFIX}guest`);
     window.localStorage.removeItem(`${COMPETITION_MOCKS_STORAGE_PREFIX}guest`);
+    window.localStorage.removeItem(`${ENROLLED_EXAMS_STORAGE_PREFIX}guest`);
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
+function loadEnrolledExamSlugs(ownerUid: string | null): CompetitionExamSlug[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return [];
+    const raw = window.localStorage.getItem(
+      `${ENROLLED_EXAMS_STORAGE_PREFIX}${ownerUid ?? 'guest'}`
+    );
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (slug): slug is CompetitionExamSlug =>
+        typeof slug === 'string' && VALID_EXAM_SLUGS.has(slug)
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveEnrolledExamSlugs(
+  ownerUid: string | null,
+  slugs: readonly CompetitionExamSlug[]
+): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(
+      `${ENROLLED_EXAMS_STORAGE_PREFIX}${ownerUid ?? 'guest'}`,
+      JSON.stringify(Array.from(new Set(slugs)))
+    );
   } catch {
     // Ignore storage access restrictions
   }
@@ -205,7 +244,7 @@ function saveCompetitionMockAttempts(
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(
       `${COMPETITION_MOCKS_STORAGE_PREFIX}${ownerUid ?? 'guest'}`,
-      JSON.stringify(records.slice(-100))
+      JSON.stringify(records.slice(-500))
     );
   } catch {
     // Ignore storage access restrictions
@@ -284,15 +323,24 @@ export default function App() {
     loadStoredActiveSubject()
   );
   const [activeDay, setActiveDay] = useState<number>(1);
-  const [activeMockExamSlug, setActiveMockExamSlug] = useState<CompetitionExamSlug | null>(null);
+  const [activePlanExamSlug, setActivePlanExamSlug] = useState<CompetitionExamSlug | null>(null);
+  const [activeMockContext, setActiveMockContext] = useState<{
+    slug: CompetitionExamSlug;
+    planDay?: number;
+    intensity?: PlanIntensity;
+  } | null>(null);
   const [examCatalog, setExamCatalog] = useState<ExamCatalogEntryWithPool[]>(() =>
     EXAM_CATALOG.map((entry) => ({ ...entry, questionPoolCount: 0 }))
   );
   const [examCatalogLoading, setExamCatalogLoading] = useState<boolean>(true);
   const [totalVerifiedQuestions, setTotalVerifiedQuestions] = useState<number>(0);
+  const [curatedPyqTotal, setCuratedPyqTotal] = useState<number>(0);
   const [competitionMockAttempts, setCompetitionMockAttempts] = useState<
     CompetitionMockAttemptRecord[]
   >(() => loadCompetitionMockAttempts(null));
+  const [enrolledExamSlugs, setEnrolledExamSlugs] = useState<CompetitionExamSlug[]>(() =>
+    loadEnrolledExamSlugs(null)
+  );
 
   const effectiveTrack: PracticeTrackSlug =
     activeExam === 'cds' ? 'cds-english' : activeSubject;
@@ -367,7 +415,8 @@ export default function App() {
 
       if (clearActiveView) {
         setActiveTab('exams');
-        setActiveMockExamSlug(null);
+        setActivePlanExamSlug(null);
+        setActiveMockContext(null);
         setActiveDay(1);
         setPendingReviewAttempt(null);
         setPendingMistakesChapter(null);
@@ -388,10 +437,12 @@ export default function App() {
         studyExtrasRef.current = nextExtras;
         setStudyExtras(nextExtras);
         setCompetitionMockAttempts(loadCompetitionMockAttempts(nextUid));
+        setEnrolledExamSlugs(loadEnrolledExamSlugs(nextUid));
       } else {
         studyExtrasRef.current = EMPTY_STUDY_EXTRAS;
         setStudyExtras(EMPTY_STUDY_EXTRAS);
         setCompetitionMockAttempts([]);
+        setEnrolledExamSlugs([]);
       }
 
       return nextEpoch;
@@ -427,7 +478,8 @@ export default function App() {
 
   const handleOpenDedicatedExam = useCallback(
     (examId: ExamId, paper?: CapfPaperId) => {
-      setActiveMockExamSlug(null);
+      setActiveMockContext(null);
+      setActivePlanExamSlug(null);
       setActiveExam(examId);
       saveStoredActiveExam(examId);
       if (examId === 'capf') {
@@ -444,12 +496,51 @@ export default function App() {
     []
   );
 
+  const handleOpenExamPlan = useCallback((slug: CompetitionExamSlug) => {
+    setPendingReviewAttempt(null);
+    setMistakesDrillActive(false);
+    setActiveMockContext(null);
+    setActivePlanExamSlug(slug);
+    setActiveTab('exams');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const handleStartCompetitionMock = useCallback((slug: CompetitionExamSlug) => {
     setPendingReviewAttempt(null);
     setMistakesDrillActive(false);
-    setActiveMockExamSlug(slug);
+    setActiveMockContext({ slug });
     setActiveTab('exams');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleStartExamDay = useCallback(
+    (slug: CompetitionExamSlug, day: number, intensity: PlanIntensity) => {
+      setPendingReviewAttempt(null);
+      setMistakesDrillActive(false);
+      setActivePlanExamSlug(slug);
+      setActiveMockContext({ slug, planDay: day, intensity });
+      setActiveTab('exams');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    []
+  );
+
+  const handleToggleEnrollExam = useCallback((slug: CompetitionExamSlug) => {
+    const ownerUid = activeUidRef.current;
+    setEnrolledExamSlugs((prev) => {
+      const next = prev.includes(slug) ? prev.filter((s) => s !== slug) : [...prev, slug];
+      saveEnrolledExamSlugs(ownerUid, next);
+      return next;
+    });
+  }, []);
+
+  const handleResetExamPlanProgress = useCallback((slug: CompetitionExamSlug) => {
+    const ownerUid = activeUidRef.current;
+    setCompetitionMockAttempts((prev) => {
+      const next = prev.filter((rec) => !(rec.examSlug === slug && rec.planDay));
+      saveCompetitionMockAttempts(ownerUid, next);
+      return next;
+    });
   }, []);
 
   const handleCompleteCompetitionMock = useCallback(
@@ -476,6 +567,9 @@ export default function App() {
         }
         if (typeof data.totalVerifiedQuestions === 'number') {
           setTotalVerifiedQuestions(data.totalVerifiedQuestions);
+        }
+        if (typeof data.curatedPyqTotal === 'number') {
+          setCuratedPyqTotal(data.curatedPyqTotal);
         }
       })
       .catch(() => {
@@ -639,6 +733,7 @@ export default function App() {
         studyExtrasRef.current = nextExtras;
         setStudyExtras(nextExtras);
         setCompetitionMockAttempts(loadCompetitionMockAttempts(nextUid));
+        setEnrolledExamSlugs(loadEnrolledExamSlugs(nextUid));
       }
 
       if (nextUser) {
@@ -760,6 +855,7 @@ export default function App() {
         setAttempts([]);
         setStudyExtras(EMPTY_STUDY_EXTRAS);
         setCompetitionMockAttempts([]);
+        setEnrolledExamSlugs([]);
       } else {
         const local = loadLocalStudyData();
         const guestExtras = loadStudyExtras(null);
@@ -770,6 +866,7 @@ export default function App() {
         setAttempts(local.attempts);
         setStudyExtras(guestExtras);
         setCompetitionMockAttempts(loadCompetitionMockAttempts(null));
+        setEnrolledExamSlugs(loadEnrolledExamSlugs(null));
       }
     });
 
@@ -1255,7 +1352,7 @@ export default function App() {
 
   // Hide global mobile bottom tab bar during active objective practice, competition mocks, or mistakes drill
   const isInActiveObjectiveQuiz = activeTab === 'practice' && !isCapfPaperTwoActive;
-  const isInActiveCompetitionMock = activeTab === 'exams' && activeMockExamSlug !== null;
+  const isInActiveCompetitionMock = activeTab === 'exams' && activeMockContext !== null;
   const showMobileBottomNav =
     !isInActiveObjectiveQuiz && !isInActiveCompetitionMock && !mistakesDrillActive;
   const showWorkspaceSwitcher =
@@ -1300,7 +1397,8 @@ export default function App() {
             href={import.meta.env.BASE_URL}
             onClick={(e) => {
               e.preventDefault();
-              setActiveMockExamSlug(null);
+              setActiveMockContext(null);
+              setActivePlanExamSlug(null);
               setActiveTab('exams');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -1342,7 +1440,8 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     if (item.id === 'exams') {
-                      setActiveMockExamSlug(null);
+                      setActiveMockContext(null);
+                      setActivePlanExamSlug(null);
                     }
                     setActiveTab(item.id);
                   }}
@@ -1445,7 +1544,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    setActiveMockExamSlug(null);
+                    setActiveMockContext(null);
+                    setActivePlanExamSlug(null);
                     setActiveTab('exams');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
@@ -1569,34 +1669,61 @@ export default function App() {
             animate={{ opacity: 1 }}
             transition={{ duration: 0.24, ease: EDITORIAL_EASE }}
           >
-            {activeTab === 'exams' && !activeMockExamSlug && (
+            {activeTab === 'exams' && !activeMockContext && !activePlanExamSlug && (
               <ExamsHubView
                 exams={examCatalog}
                 totalVerifiedQuestions={totalVerifiedQuestions}
+                curatedPyqTotal={curatedPyqTotal}
                 loading={examCatalogLoading}
                 mockAttempts={competitionMockAttempts}
                 capfAttemptCount={capfAttemptCount}
                 cdsAttemptCount={cdsAttemptCount}
+                enrolledExamSlugs={enrolledExamSlugs}
+                onToggleEnroll={handleToggleEnrollExam}
+                onOpenPlan={handleOpenExamPlan}
                 onStartMock={handleStartCompetitionMock}
                 onOpenDedicatedExam={handleOpenDedicatedExam}
                 gardenIsLight={gardenIsLight}
               />
             )}
 
-            {activeTab === 'exams' && activeMockExamSlug && (
+            {activeTab === 'exams' && !activeMockContext && activePlanExamSlug && (
+              <ExamPlanManagerView
+                exams={examCatalog}
+                activeExamSlug={activePlanExamSlug}
+                onSelectExamSlug={(slug) => setActivePlanExamSlug(slug)}
+                enrolledExamSlugs={enrolledExamSlugs}
+                onToggleEnroll={handleToggleEnrollExam}
+                mockAttempts={competitionMockAttempts}
+                onStartDay={handleStartExamDay}
+                onStartQuickMock={handleStartCompetitionMock}
+                onResetExamProgress={handleResetExamPlanProgress}
+                onOpenDedicatedCalendar={handleOpenDedicatedExam}
+                onBackToExams={() => {
+                  setActivePlanExamSlug(null);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                gardenIsLight={gardenIsLight}
+              />
+            )}
+
+            {activeTab === 'exams' && activeMockContext && (
               <CompetitionMockView
-                key={`mock-${activeMockExamSlug}-${workspaceScopeKey}`}
-                examSlug={activeMockExamSlug}
+                key={`mock-${activeMockContext.slug}-${activeMockContext.planDay ?? 'rand'}-${activeMockContext.intensity ?? 'tough'}-${workspaceScopeKey}`}
+                examSlug={activeMockContext.slug}
+                planDay={activeMockContext.planDay}
+                intensity={activeMockContext.intensity}
                 getAuthToken={getOptionalAuthToken}
                 bookmarkedIds={studyExtras.bookmarkedIds}
                 onToggleBookmark={handleToggleBookmark}
                 onCompleteMock={handleCompleteCompetitionMock}
                 onBackToExams={() => {
-                  setActiveMockExamSlug(null);
+                  setActiveMockContext(null);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 onOpenProgress={() => {
-                  setActiveMockExamSlug(null);
+                  setActiveMockContext(null);
+                  setActivePlanExamSlug(null);
                   setActiveTab('progress');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
@@ -1787,7 +1914,8 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   if (item.id === 'exams') {
-                    setActiveMockExamSlug(null);
+                    setActiveMockContext(null);
+                    setActivePlanExamSlug(null);
                   }
                   setActiveTab(item.id);
                 }}

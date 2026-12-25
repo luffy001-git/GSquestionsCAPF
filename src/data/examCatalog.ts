@@ -68,6 +68,8 @@ export interface CompetitionMockAttemptRecord {
   examSlug: CompetitionExamSlug;
   examName: string;
   seed: number;
+  planDay?: number;
+  intensity?: 'tough' | 'standard';
   totalQuestions: number;
   attemptedCount: number;
   correctCount: number;

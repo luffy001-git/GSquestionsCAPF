@@ -39,6 +39,12 @@ import {
   gradeCompetitionMockSession,
 } from './src/data/examCatalog';
 import {
+  buildExam50DayPlan,
+  buildExamDayQuestions,
+  buildFullExamPool,
+} from './src/data/multiExamPlans';
+import { CURATED_MULTI_EXAM_PYQS } from './src/data/multiExamPyqs';
+import {
   AuditLogQuerySchema,
   CdsGradePayloadSchema,
   CdsReviewPayloadSchema,
@@ -46,6 +52,7 @@ import {
   CompetitionMockGradePayloadSchema,
   CompetitionMockQuerySchema,
   DayParamSchema,
+  ExamDayIntensityQuerySchema,
   GardenPresetQuerySchema,
   GradePayloadSchema,
   MistakesDrillGradePayloadSchema,
@@ -70,6 +77,9 @@ const COMBINED_PLATFORM_QUESTIONS: QuestionRecord[] = [
   ...ALL_VERIFIED_QUESTIONS,
   ...CDS_ENGLISH_QUESTIONS,
 ];
+const MULTI_EXAM_POOL_QUESTIONS: QuestionRecord[] = buildFullExamPool(
+  COMBINED_PLATFORM_QUESTIONS
+);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -174,17 +184,136 @@ async function createServer() {
     }
   });
 
-  // 1b. Multi-Exam Competition Catalog (live question pool counts per exam)
+  // 1b. Multi-Exam Competition Catalog (live question pool + curated PYQ counts per exam)
   app.get('/api/exams/catalog', (_req: Request, res: Response) => {
     try {
       res.json({
-        exams: getExamCatalogWithPoolCounts(COMBINED_PLATFORM_QUESTIONS),
-        totalVerifiedQuestions: COMBINED_PLATFORM_QUESTIONS.length,
+        exams: getExamCatalogWithPoolCounts(MULTI_EXAM_POOL_QUESTIONS),
+        totalVerifiedQuestions: MULTI_EXAM_POOL_QUESTIONS.length,
+        curatedPyqTotal: CURATED_MULTI_EXAM_PYQS.length,
       });
     } catch {
       res.status(500).json({ error: 'Unable to load exam catalog.' });
     }
   });
+
+  // 1b2. Multi-Exam 50-Day Study Plan Blueprints
+  app.get('/api/exams/:slug/plan', (req: Request, res: Response) => {
+    const parsedSlug = CompetitionExamSlugSchema.safeParse(req.params.slug);
+    if (!parsedSlug.success) {
+      return res.status(400).json({ error: 'Invalid competition exam identifier.' });
+    }
+    const exam = getExamCatalogEntry(parsedSlug.data);
+    if (!exam) {
+      return res.status(404).json({ error: 'Competition exam not found.' });
+    }
+    const days = buildExam50DayPlan(parsedSlug.data, MULTI_EXAM_POOL_QUESTIONS);
+    return res.json({
+      exam,
+      days,
+      curatedPyqCount: CURATED_MULTI_EXAM_PYQS.filter((q) =>
+        q.targetExams.includes(parsedSlug.data)
+      ).length,
+    });
+  });
+
+  // 1b3. Multi-Exam Day 1..50 Questions (stripped of answers & explanations)
+  app.get('/api/exams/:slug/day/:day', (req: Request, res: Response) => {
+    const parsedSlug = CompetitionExamSlugSchema.safeParse(req.params.slug);
+    const parsedDay = DayParamSchema.safeParse(req.params.day);
+    const parsedQuery = ExamDayIntensityQuerySchema.safeParse(req.query);
+    if (!parsedSlug.success || !parsedDay.success || !parsedQuery.success) {
+      return res.status(400).json({ error: 'Invalid exam day request parameters.' });
+    }
+    const exam = getExamCatalogEntry(parsedSlug.data);
+    if (!exam) {
+      return res.status(404).json({ error: 'Competition exam not found.' });
+    }
+    const day = parsedDay.data;
+    const intensity = parsedQuery.data.intensity;
+    const questions = buildExamDayQuestions(
+      parsedSlug.data,
+      day,
+      MULTI_EXAM_POOL_QUESTIONS,
+      intensity
+    );
+    return res.json({
+      exam,
+      day,
+      intensity,
+      questions: questions.map(stripQuestionForClient),
+    });
+  });
+
+  // 1b4. Authoritative Multi-Exam Day 1..50 Grading
+  app.post(
+    '/api/exams/:slug/day/:day/grade',
+    createRateLimitMiddleware(quizWriteRateLimiter, 'exam-day-grade'),
+    async (req: Request, res: Response) => {
+      const authResult = await verifyOptionalBearerToken(req);
+      if (authResult.invalid) {
+        return res.status(401).json({ error: 'Invalid authentication token.' });
+      }
+      const parsedSlug = CompetitionExamSlugSchema.safeParse(req.params.slug);
+      const parsedDay = DayParamSchema.safeParse(req.params.day);
+      if (!parsedSlug.success || !parsedDay.success) {
+        return res.status(400).json({ error: 'Invalid exam day identifier.' });
+      }
+      const exam = getExamCatalogEntry(parsedSlug.data);
+      if (!exam) {
+        return res.status(404).json({ error: 'Competition exam not found.' });
+      }
+      const parsedBody = CompetitionMockGradePayloadSchema.safeParse(req.body);
+      if (!parsedBody.success) {
+        return res.status(400).json({ error: 'Invalid day submission payload.' });
+      }
+
+      const { questionIds, answers, telemetry: rawTelemetry } = parsedBody.data;
+      const questionMap = new Map(MULTI_EXAM_POOL_QUESTIONS.map((q) => [q.id, q]));
+      const allowedSubjects = new Set<string>(exam.subjects);
+      const seen = new Set<string>();
+      const matched: QuestionRecord[] = [];
+      for (const id of questionIds) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const found = questionMap.get(id);
+        if (found && allowedSubjects.has(found.subject)) {
+          matched.push(found);
+        }
+      }
+      if (matched.length === 0) {
+        return res.status(404).json({ error: 'No verified questions matched this exam day.' });
+      }
+
+      const day = parsedDay.data;
+      const sanitizedAnswers = sanitizeAnswersForQuestions(matched, answers);
+      const nowIso = new Date().toISOString();
+      const baseGraded = {
+        ...gradeCompetitionMockSession(exam, matched, sanitizedAnswers, nowIso),
+        day,
+        sessionLabel: `${exam.shortName} · Day ${String(day).padStart(2, '0')}`,
+      };
+      const verifiedTelemetry = rawTelemetry
+        ? computeAuthoritativePaperTelemetry(
+            matched,
+            rawTelemetry as Partial<PaperTelemetryReport>,
+            sanitizedAnswers,
+            nowIso
+          )
+        : undefined;
+      const graded = verifiedTelemetry
+        ? attachTelemetryToGradedResult(baseGraded, verifiedTelemetry)
+        : baseGraded;
+
+      return res.json({
+        verifiedByServer: true,
+        authenticatedUid: authResult.uid,
+        exam,
+        day,
+        result: graded,
+      });
+    }
+  );
 
   // 1c. Competition Exam Mock Session (stripped of correctOption & explanation)
   app.get('/api/exams/:slug/mock', (req: Request, res: Response) => {
@@ -203,7 +332,7 @@ async function createServer() {
     const seed = parsedQuery.data.seed ?? Math.floor(100000 + Math.random() * 899999);
     const questions = buildCompetitionMockQuestions(
       exam,
-      COMBINED_PLATFORM_QUESTIONS,
+      MULTI_EXAM_POOL_QUESTIONS,
       seed,
       parsedQuery.data.count
     );
@@ -237,7 +366,7 @@ async function createServer() {
       }
 
       const { questionIds, answers, telemetry: rawTelemetry } = parsedBody.data;
-      const questionMap = new Map(COMBINED_PLATFORM_QUESTIONS.map((q) => [q.id, q]));
+      const questionMap = new Map(MULTI_EXAM_POOL_QUESTIONS.map((q) => [q.id, q]));
       const allowedSubjects = new Set<string>(exam.subjects);
       const seen = new Set<string>();
       const matched: QuestionRecord[] = [];

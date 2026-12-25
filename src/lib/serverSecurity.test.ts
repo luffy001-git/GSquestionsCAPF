@@ -7,6 +7,7 @@ import {
   CompetitionMockGradePayloadSchema,
   CompetitionMockQuerySchema,
   DayParamSchema,
+  ExamDayIntensityQuerySchema,
   GardenPresetQuerySchema,
   GradePayloadSchema,
   MistakesDrillGradePayloadSchema,
@@ -606,3 +607,15 @@ test('multi-exam schemas and /api/exams no-store header enforce strict bounds', 
   );
   assert.equal(examHeaders['Cache-Control'], 'no-store');
 });
+
+test('ExamDayIntensityQuerySchema accepts tough/standard or empty and rejects unknown keys', () => {
+  assert.equal(ExamDayIntensityQuerySchema.safeParse({}).success, true);
+  assert.equal(ExamDayIntensityQuerySchema.safeParse({ intensity: 'tough' }).success, true);
+  assert.equal(ExamDayIntensityQuerySchema.safeParse({ intensity: 'standard' }).success, true);
+  assert.equal(ExamDayIntensityQuerySchema.safeParse({ intensity: 'easy' }).success, false);
+  assert.equal(
+    ExamDayIntensityQuerySchema.safeParse({ intensity: 'tough', extra: 'x' }).success,
+    false
+  );
+});
+

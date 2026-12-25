@@ -31,6 +31,13 @@ import {
   type ExamCatalogEntry,
   type ExamCatalogEntryWithPool,
 } from '../data/examCatalog';
+import {
+  buildExam50DayPlan,
+  buildExamDayQuestions,
+  buildFullExamPool,
+  type ExamDayPlanBlueprint,
+  type PlanIntensity,
+} from '../data/multiExamPlans';
 import type {
   BankSummaryResponse,
   DayCurriculumBlueprint,
@@ -727,23 +734,30 @@ export async function fetchGardenPreset(
 export async function fetchExamCatalog(signal?: AbortSignal): Promise<{
   exams: ExamCatalogEntryWithPool[];
   totalVerifiedQuestions: number;
+  curatedPyqTotal?: number;
 }> {
   const remote = await fetchJsonIfAvailable<{
     exams: ExamCatalogEntryWithPool[];
     totalVerifiedQuestions: number;
+    curatedPyqTotal?: number;
   }>('/api/exams/catalog', { signal });
   if (remote.ok && Array.isArray(remote.data.exams) && remote.data.exams.length > 0) {
     return remote.data;
   }
 
-  const [bank, cds] = await Promise.all([
+  const [bank, cds, pyqs] = await Promise.all([
     import('../data/questions'),
     import('../data/cds/cdsEnglishBank'),
+    import('../data/multiExamPyqs'),
   ]);
-  const combined = [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS];
+  const combined = buildFullExamPool([
+    ...bank.ALL_VERIFIED_QUESTIONS,
+    ...cds.CDS_ENGLISH_QUESTIONS,
+  ]);
   return {
     exams: getExamCatalogWithPoolCounts(combined),
     totalVerifiedQuestions: combined.length,
+    curatedPyqTotal: pyqs.CURATED_MULTI_EXAM_PYQS.length,
   };
 }
 
@@ -777,7 +791,10 @@ export async function fetchCompetitionMock(
     import('../data/questions'),
     import('../data/cds/cdsEnglishBank'),
   ]);
-  const combined = [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS];
+  const combined = buildFullExamPool([
+    ...bank.ALL_VERIFIED_QUESTIONS,
+    ...cds.CDS_ENGLISH_QUESTIONS,
+  ]);
   const questions = buildCompetitionMockQuestions(entry, combined, resolvedSeed);
   return {
     exam: entry,
@@ -822,7 +839,10 @@ export async function gradeCompetitionMock(
     import('../data/questions'),
     import('../data/cds/cdsEnglishBank'),
   ]);
-  const combined = [...bank.ALL_VERIFIED_QUESTIONS, ...cds.CDS_ENGLISH_QUESTIONS];
+  const combined = buildFullExamPool([
+    ...bank.ALL_VERIFIED_QUESTIONS,
+    ...cds.CDS_ENGLISH_QUESTIONS,
+  ]);
   const qMap = new Map(combined.map((q) => [q.id, q]));
   const allowedSubjects = new Set<string>(entry.subjects);
   const seen = new Set<string>();
@@ -847,3 +867,148 @@ export async function gradeCompetitionMock(
     : base;
   return { exam: entry, result };
 }
+
+export async function fetchExam50DayPlan(
+  slug: CompetitionExamSlug,
+  signal?: AbortSignal
+): Promise<{
+  exam: ExamCatalogEntry;
+  days: ExamDayPlanBlueprint[];
+  curatedPyqCount: number;
+}> {
+  const remote = await fetchJsonIfAvailable<{
+    exam: ExamCatalogEntry;
+    days: ExamDayPlanBlueprint[];
+    curatedPyqCount: number;
+  }>(`/api/exams/${encodeURIComponent(slug)}/plan`, { signal });
+  if (remote.ok && Array.isArray(remote.data.days)) {
+    return remote.data;
+  }
+  if (!remote.ok && !remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load 50-day exam plan.');
+  }
+
+  const entry = getExamCatalogEntry(slug);
+  if (!entry) throw new Error('Competition exam not found.');
+  const days = buildExam50DayPlan(slug);
+  return {
+    exam: entry,
+    days,
+    curatedPyqCount: days.reduce((m, d) => Math.max(m, d.curatedPyqCount), 0),
+  };
+}
+
+export async function fetchExamDaySession(
+  slug: CompetitionExamSlug,
+  day: number,
+  intensity: PlanIntensity = 'tough',
+  signal?: AbortSignal
+): Promise<{
+  exam: ExamCatalogEntry;
+  day: number;
+  intensity: PlanIntensity;
+  questions: PublicQuestion[];
+}> {
+  const safeDay = Math.max(1, Math.min(50, Math.trunc(day)));
+  const remote = await fetchJsonIfAvailable<{
+    exam: ExamCatalogEntry;
+    day: number;
+    intensity: PlanIntensity;
+    questions: PublicQuestion[];
+  }>(`/api/exams/${encodeURIComponent(slug)}/day/${safeDay}?intensity=${intensity}`, {
+    signal,
+  });
+  if (remote.ok && remote.data.exam && Array.isArray(remote.data.questions)) {
+    return remote.data;
+  }
+  if (!remote.ok && !remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to load exam day session.');
+  }
+
+  const entry = getExamCatalogEntry(slug);
+  if (!entry) throw new Error('Competition exam not found.');
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  const combined = buildFullExamPool([
+    ...bank.ALL_VERIFIED_QUESTIONS,
+    ...cds.CDS_ENGLISH_QUESTIONS,
+  ]);
+  const questions = buildExamDayQuestions(slug, safeDay, combined, intensity);
+  return {
+    exam: entry,
+    day: safeDay,
+    intensity,
+    questions: questions.map(stripQuestionForClient),
+  };
+}
+
+export async function gradeExamDaySession(
+  slug: CompetitionExamSlug,
+  day: number,
+  questionIds: string[],
+  answers: Record<string, OptionKey | null>,
+  authToken?: string,
+  telemetry?: PaperTelemetryReport
+): Promise<{ exam: ExamCatalogEntry; day: number; result: GradedQuizResult }> {
+  const safeDay = Math.max(1, Math.min(50, Math.trunc(day)));
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (authToken) headers.Authorization = `Bearer ${authToken}`;
+  const body: Record<string, unknown> = { questionIds, answers };
+  if (telemetry) body.telemetry = telemetry;
+
+  const remote = await fetchJsonIfAvailable<{
+    exam: ExamCatalogEntry;
+    day: number;
+    result: GradedQuizResult;
+  }>(`/api/exams/${encodeURIComponent(slug)}/day/${safeDay}/grade`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  if (remote.ok && remote.data.result && remote.data.exam) {
+    return { exam: remote.data.exam, day: safeDay, result: remote.data.result };
+  }
+  if (!remote.ok && !remote.staticFallback) {
+    throw new Error(remote.error || 'Unable to grade exam day session.');
+  }
+
+  const entry = getExamCatalogEntry(slug);
+  if (!entry) throw new Error('Competition exam not found.');
+  const [bank, cds] = await Promise.all([
+    import('../data/questions'),
+    import('../data/cds/cdsEnglishBank'),
+  ]);
+  const combined = buildFullExamPool([
+    ...bank.ALL_VERIFIED_QUESTIONS,
+    ...cds.CDS_ENGLISH_QUESTIONS,
+  ]);
+  const qMap = new Map(combined.map((q) => [q.id, q]));
+  const allowedSubjects = new Set<string>(entry.subjects);
+  const seen = new Set<string>();
+  const matched: QuestionRecord[] = [];
+  for (const id of questionIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const q = qMap.get(id);
+    if (q && allowedSubjects.has(q.subject)) matched.push(q);
+  }
+  if (matched.length === 0) {
+    throw new Error('No verified questions matched this exam day.');
+  }
+  const nowIso = new Date().toISOString();
+  const base = {
+    ...gradeCompetitionMockSession(entry, matched, answers, nowIso),
+    day: safeDay,
+    sessionLabel: `${entry.shortName} · Day ${String(safeDay).padStart(2, '0')}`,
+  };
+  const result = telemetry
+    ? attachTelemetryToGradedResult(
+        base,
+        computeAuthoritativePaperTelemetry(matched, telemetry, answers, nowIso)
+      )
+    : base;
+  return { exam: entry, day: safeDay, result };
+}
+

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   Bookmark,
@@ -7,6 +8,7 @@ import {
   ChevronRight,
   Clock,
   Flag,
+  Flame,
   Pause,
   Play,
   RotateCcw,
@@ -17,7 +19,13 @@ import type {
   CompetitionMockAttemptRecord,
   ExamCatalogEntry,
 } from '../data/examCatalog';
-import { fetchCompetitionMock, gradeCompetitionMock } from '../lib/apiClient';
+import type { PlanIntensity } from '../data/multiExamPlans';
+import {
+  fetchCompetitionMock,
+  fetchExamDaySession,
+  gradeCompetitionMock,
+  gradeExamDaySession,
+} from '../lib/apiClient';
 import {
   BehavioralTelemetryEngine,
   attachTelemetryToGradedResult,
@@ -35,9 +43,12 @@ import type {
 import { CutoffBadge, DifficultyBadge, SubjectBadge } from './QuestionBadges';
 import { PassagePane, QuestionStemRenderer, formatCdsFormatLabel } from './QuestionStemRenderer';
 import { QuizReviewView } from './QuizReviewView';
+import { EDITORIAL_EASE } from './ScrollMotionPrimitives';
 
 interface CompetitionMockViewProps {
   examSlug: CompetitionExamSlug;
+  planDay?: number;
+  intensity?: PlanIntensity;
   getAuthToken: () => Promise<string | undefined>;
   bookmarkedIds: string[];
   onToggleBookmark: (questionId: string) => void;
@@ -58,6 +69,8 @@ function formatCountdown(totalSec: number): string {
 
 export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
   examSlug,
+  planDay,
+  intensity = 'tough',
   getAuthToken,
   bookmarkedIds,
   onToggleBookmark,
@@ -67,6 +80,7 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
   gardenIsLight = true,
 }) => {
   const [seed, setSeed] = useState<number>(() => Math.floor(100000 + Math.random() * 899999));
+  const [attemptCounter, setAttemptCounter] = useState(0);
   const [exam, setExam] = useState<ExamCatalogEntry | null>(null);
   const [questions, setQuestions] = useState<PublicQuestion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,6 +90,8 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
   const [markedForReview, setMarkedForReview] = useState<Set<string>>(() => new Set());
   const [sectionFilter, setSectionFilter] = useState<PracticeTrackSlug | 'all'>('all');
   const [currentIndex, setCurrentIndex] = useState(0);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const [totalDurationSec, setTotalDurationSec] = useState(1200);
   const [remainingSec, setRemainingSec] = useState(1200);
   const [timerPaused, setTimerPaused] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
@@ -110,17 +126,24 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
     setMarkedForReview(new Set());
     setSectionFilter('all');
     setCurrentIndex(0);
+    setDirection(1);
     setShowConfirmModal(false);
     setTimerPaused(false);
     autoSubmittedRef.current = false;
     destroyTelemetry();
 
-    fetchCompetitionMock(examSlug, seed, controller.signal)
+    const loadPromise = planDay
+      ? fetchExamDaySession(examSlug, planDay, intensity, controller.signal)
+      : fetchCompetitionMock(examSlug, seed, controller.signal);
+
+    loadPromise
       .then((payload) => {
         if (controller.signal.aborted) return;
         setExam(payload.exam);
         setQuestions(payload.questions);
-        setRemainingSec(payload.exam.mockDurationMin * 60);
+        const duration = payload.exam.mockDurationMin * 60;
+        setTotalDurationSec(duration);
+        setRemainingSec(duration);
         if (payload.questions[0]) {
           const engine = new BehavioralTelemetryEngine();
           telemetryRef.current = engine;
@@ -130,7 +153,13 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'Unable to load competition mock test.');
+        setError(
+          err instanceof Error
+            ? err.message
+            : planDay
+              ? 'Unable to load this 50-day session.'
+              : 'Unable to load competition mock test.'
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -140,7 +169,7 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
       controller.abort();
       destroyTelemetry();
     };
-  }, [examSlug, seed, destroyTelemetry]);
+  }, [examSlug, planDay, intensity, seed, attemptCounter, destroyTelemetry]);
 
   const sections = useMemo(() => {
     const seen = new Set<PracticeTrackSlug>();
@@ -194,13 +223,10 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
 
     try {
       const token = await getAuthToken();
-      const gradedResp = await gradeCompetitionMock(
-        exam.slug,
-        questions.map((q) => q.id),
-        scopedAnswers,
-        token,
-        snapshot
-      );
+      const qIds = questions.map((q) => q.id);
+      const gradedResp = planDay
+        ? await gradeExamDaySession(exam.slug, planDay, qIds, scopedAnswers, token, snapshot)
+        : await gradeCompetitionMock(exam.slug, qIds, scopedAnswers, token, snapshot);
       const answerKey = buildAnswerKeyFromReviews(gradedResp.result.reviews);
       const localTel = telemetryRef.current?.finalizePaper(answerKey);
       const resolvedTel = gradedResp.result.telemetry ?? localTel;
@@ -215,10 +241,13 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
       setResult(finalResult);
       setSubmittedAt(finalResult.gradedAt);
       onCompleteMock({
-        id: `mock-${exam.slug}-${seed}-${Date.now()}`,
+        id: planDay
+          ? `day-${exam.slug}-${planDay}-${Date.now()}`
+          : `mock-${exam.slug}-${seed}-${Date.now()}`,
         examSlug: exam.slug,
         examName: exam.name,
         seed,
+        ...(planDay ? { planDay, intensity } : {}),
         totalQuestions: finalResult.totalQuestions,
         attemptedCount: finalResult.attemptedCount,
         correctCount: finalResult.correctCount,
@@ -232,11 +261,11 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
       });
     } catch (err) {
       telemetryRef.current?.resumeFromSubmit();
-      setSubmitError(err instanceof Error ? err.message : 'Unable to grade this mock right now.');
+      setSubmitError(err instanceof Error ? err.message : 'Unable to grade this test right now.');
     } finally {
       setSubmitting(false);
     }
-  }, [exam, questions, submitting, result, answers, getAuthToken, seed, destroyTelemetry, onCompleteMock]);
+  }, [exam, questions, submitting, result, answers, getAuthToken, seed, planDay, intensity, destroyTelemetry, onCompleteMock]);
 
   // Countdown timer while actively testing
   useEffect(() => {
@@ -258,6 +287,9 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
 
   const navigateToIndex = (idx: number) => {
     const bounded = Math.max(0, Math.min(questions.length - 1, idx));
+    if (bounded !== currentIndex) {
+      setDirection(bounded > currentIndex ? 1 : -1);
+    }
     const targetQ = questions[bounded];
     if (targetQ && telemetryRef.current && lastEnteredIdRef.current !== targetQ.id) {
       lastEnteredIdRef.current = targetQ.id;
@@ -293,7 +325,11 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
   };
 
   const handleNewMockSet = () => {
-    setSeed((prev) => (prev === 999999 ? 100001 : prev + 137));
+    if (planDay) {
+      setAttemptCounter((c) => c + 1);
+    } else {
+      setSeed((prev) => (prev === 999999 ? 100001 : prev + 137));
+    }
   };
 
   if (loading) {
@@ -336,10 +372,15 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
   }
 
   if (result) {
+    const dayLabel = planDay ? `Day ${String(planDay).padStart(2, '0')}` : null;
     return (
       <QuizReviewView
         result={result}
-        dayTitle={`${exam.name} · Set #${seed}`}
+        dayTitle={
+          dayLabel
+            ? `${exam.name} · ${dayLabel} (${intensity === 'tough' ? 'Exam-Hard' : 'Balanced'})`
+            : `${exam.name} · Set #${seed}`
+        }
         attemptMeta={{
           attemptNumber: 1,
           submittedAt: submittedAt ?? result.gradedAt,
@@ -351,8 +392,8 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
         onOpenProgress={onOpenProgress}
         bookmarkedIds={bookmarkedIds}
         onToggleBookmark={onToggleBookmark}
-        backLabel="All Exams"
-        retakeLabel="Try Another Mock Set"
+        backLabel={planDay ? '50-Day Plan' : 'All Exams'}
+        retakeLabel={dayLabel ? `Retake ${dayLabel}` : 'Try Another Mock Set'}
         scoreLabel={`${exam.shortName} Score`}
       />
     );
@@ -363,90 +404,113 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
     .filter(({ q }) => sectionFilter === 'all' || q.subject === sectionFilter);
 
   const isLowTime = remainingSec <= 120;
+  const timeFraction = totalDurationSec > 0 ? Math.max(0, Math.min(1, remainingSec / totalDurationSec)) : 0;
   const currentFormatLabel = formatCdsFormatLabel(currentQuestion?.questionFormat);
   const hasPassage = Boolean(currentQuestion?.passageText);
+  const sessionSubtitle = planDay
+    ? `Day ${String(planDay).padStart(2, '0')} · ${intensity === 'tough' ? 'Exam-Hard' : 'Balanced'}`
+    : `Set #${seed}`;
 
   return (
     <div className="space-y-5 pb-20 md:pb-8">
-      {/* Test Window Header */}
+      {/* Test Window Header with Live Countdown Progress Bar */}
       <div
-        className={`rounded-2xl border p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+        className={`rounded-2xl border overflow-hidden ${
           gardenIsLight
             ? 'bg-white border-[#E6E2DA]'
             : 'bg-[#1D1820]/95 border-white/15'
         }`}
       >
-        <div className="space-y-1">
-          <button
-            type="button"
-            onClick={onBackToExams}
-            className={`inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
-              gardenIsLight ? 'text-[#5E5952] hover:text-[#23211E]' : 'text-[#D6C9CD] hover:text-white'
-            }`}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Back to Exams</span>
-          </button>
-          <h1
-            className={`font-display text-lg sm:text-xl font-semibold tracking-tight ${
-              gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
-            }`}
-          >
-            {exam.name}{' '}
-            <span className="font-mono text-xs font-normal opacity-75">
-              · Set #{seed} · {exam.markingScheme.label}
-            </span>
-          </h1>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border font-mono text-sm font-semibold tabular-nums ${
-              isLowTime
-                ? 'bg-[#F9EFE8] border-[#E7CFC0] text-[#864427]'
-                : gardenIsLight
-                  ? 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E]'
-                  : 'bg-white/10 border-white/18 text-[#FAF3F4]'
-            }`}
-            aria-label={`Time remaining ${formatCountdown(remainingSec)}`}
-          >
-            <Clock className="w-4 h-4" aria-hidden="true" />
-            <span>{formatCountdown(remainingSec)}</span>
+        <div className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={onBackToExams}
+              className={`inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer ${
+                gardenIsLight ? 'text-[#5E5952] hover:text-[#23211E]' : 'text-[#D6C9CD] hover:text-white'
+              }`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{planDay ? 'Back to 50-Day Plan' : 'Back to Exams'}</span>
+            </button>
+            <h1
+              className={`font-display text-lg sm:text-xl font-semibold tracking-tight flex flex-wrap items-center gap-x-2 gap-y-0.5 ${
+                gardenIsLight ? 'text-[#23211E]' : 'text-[#FAF3F4]'
+              }`}
+            >
+              <span>{exam.name}</span>
+              <span className="font-mono text-xs font-normal opacity-75 inline-flex items-center gap-1">
+                <span>· {sessionSubtitle}</span>
+                {planDay && intensity === 'tough' && (
+                  <Flame className="w-3.5 h-3.5 text-[#864427] inline" aria-hidden="true" />
+                )}
+                <span>· {exam.markingScheme.label}</span>
+              </span>
+            </h1>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setTimerPaused((p) => !p)}
-            className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              gardenIsLight
-                ? 'bg-white border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC]'
-                : 'bg-white/10 border-white/18 text-[#FAF3F4] hover:bg-white/18'
-            }`}
-          >
-            {timerPaused ? (
-              <>
-                <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Resume</span>
-              </>
-            ) : (
-              <>
-                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Pause</span>
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border font-mono text-sm font-semibold tabular-nums transition-colors ${
+                isLowTime
+                  ? 'bg-[#F9EFE8] border-[#E7CFC0] text-[#864427]'
+                  : gardenIsLight
+                    ? 'bg-[#FAF9F6] border-[#E6E2DA] text-[#23211E]'
+                    : 'bg-white/10 border-white/18 text-[#FAF3F4]'
+              }`}
+              aria-label={`Time remaining ${formatCountdown(remainingSec)}`}
+            >
+              <Clock className="w-4 h-4" aria-hidden="true" />
+              <span>{formatCountdown(remainingSec)}</span>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setShowConfirmModal(true)}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-semibold hover:bg-[#1C3C28] cursor-pointer whitespace-nowrap"
-          >
-            Submit Test
-          </button>
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              onClick={() => setTimerPaused((p) => !p)}
+              className={`min-h-[40px] px-3 py-2 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                gardenIsLight
+                  ? 'bg-white border-[#E6E2DA] text-[#23211E] hover:bg-[#F3F1EC]'
+                  : 'bg-white/10 border-white/18 text-[#FAF3F4] hover:bg-white/18'
+              }`}
+            >
+              {timerPaused ? (
+                <>
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Resume</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Pause</span>
+                </>
+              )}
+            </motion.button>
+
+            <motion.button
+              whileTap={{ scale: 0.97 }}
+              type="button"
+              onClick={() => setShowConfirmModal(true)}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#254D34] text-white text-xs sm:text-sm font-semibold hover:bg-[#1C3C28] cursor-pointer whitespace-nowrap"
+            >
+              Submit Test
+            </motion.button>
+          </div>
+        </div>
+        <div
+          className={`h-1 w-full overflow-hidden ${gardenIsLight ? 'bg-[#F0ECE4]' : 'bg-white/10'}`}
+          aria-hidden="true"
+        >
+          <motion.div
+            className={`h-full w-full ${isLowTime ? 'bg-[#864427]' : 'bg-[#254D34]'}`}
+            style={{ transformOrigin: 'left center' }}
+            animate={{ scaleX: timeFraction }}
+            transition={{ duration: 0.65, ease: 'linear' }}
+          />
         </div>
       </div>
 
-      {/* Sectional Tabs (Testbook-style multi-subject jump bar) */}
+      {/* Sectional Tabs (animated shared-element indicator) */}
       {sections.length > 1 && (
         <div
           className="flex items-center gap-1.5 overflow-x-auto pb-1"
@@ -458,13 +522,21 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
             role="tab"
             aria-selected={sectionFilter === 'all'}
             onClick={() => setSectionFilter('all')}
-            className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`relative min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               sectionFilter === 'all'
-                ? 'bg-[#23211E] text-white'
+                ? 'text-white'
                 : 'bg-white border border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
             }`}
           >
-            All Sections ({questions.length})
+            {sectionFilter === 'all' && (
+              <motion.span
+                layoutId="mock-section-pill"
+                aria-hidden="true"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-lg bg-[#23211E]"
+              />
+            )}
+            <span className="relative z-10">All Sections ({questions.length})</span>
           </button>
           {sections.map((subj) => {
             const count = questions.filter((q) => q.subject === subj).length;
@@ -483,15 +555,25 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
                   const firstIdx = questions.findIndex((q) => q.subject === subj);
                   if (firstIdx >= 0) navigateToIndex(firstIdx);
                 }}
-                className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`relative min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   active
-                    ? 'bg-[#264962] text-white'
+                    ? 'text-white'
                     : 'bg-white border border-[#E6E2DA] text-[#5E5952] hover:text-[#23211E]'
                 }`}
               >
-                {getSubjectMeta(subj).shortName}{' '}
-                <span className="font-mono tabular-nums opacity-75">
-                  {answeredInSubj}/{count}
+                {active && (
+                  <motion.span
+                    layoutId="mock-section-pill"
+                    aria-hidden="true"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-lg bg-[#264962]"
+                  />
+                )}
+                <span className="relative z-10">
+                  {getSubjectMeta(subj).shortName}{' '}
+                  <span className="font-mono tabular-nums opacity-75">
+                    {answeredInSubj}/{count}
+                  </span>
                 </span>
               </button>
             );
@@ -507,9 +589,17 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
 
       {/* Main Split: Active Question + Palette */}
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-6 items-start">
-        <div className="space-y-4">
-          {currentQuestion && (
-            <article className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-7 space-y-5">
+        <div className="space-y-4 overflow-hidden">
+          <AnimatePresence mode="wait" initial={false}>
+            {currentQuestion && (
+              <motion.article
+                key={currentQuestion.id}
+                initial={{ opacity: 0, x: direction > 0 ? 22 : -22 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: direction > 0 ? -18 : 18 }}
+                transition={{ duration: 0.2, ease: EDITORIAL_EASE }}
+                className="rounded-2xl bg-white border border-[#E6E2DA] p-5 sm:p-7 space-y-5"
+              >
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#F0ECE4]">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-[#5E5952]">
                   <span className="font-mono font-semibold text-[#23211E] tabular-nums">
@@ -585,11 +675,12 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
                 {OPTION_KEYS.map((key) => {
                   const selected = answers[currentQuestion.id] === key;
                   return (
-                    <button
+                    <motion.button
                       key={key}
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      whileTap={{ scale: 0.985 }}
                       onPointerDown={(e) => {
                         const mode =
                           e.pointerType === 'mouse' || e.pointerType === 'touch' || e.pointerType === 'pen'
@@ -615,7 +706,7 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
                       }`}
                     >
                       <span
-                        className={`w-6 h-6 rounded-md font-mono text-xs font-semibold flex items-center justify-center shrink-0 ${
+                        className={`w-6 h-6 rounded-md font-mono text-xs font-semibold flex items-center justify-center shrink-0 transition-colors ${
                           selected
                             ? 'bg-[#254D34] text-white'
                             : 'bg-white border border-[#D8D3C9] text-[#5E5952]'
@@ -624,7 +715,7 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
                         {key}
                       </span>
                       <span className="leading-relaxed pt-0.5">{currentQuestion.options[key]}</span>
-                    </button>
+                    </motion.button>
                   );
                 })}
               </div>
@@ -663,8 +754,9 @@ export const CompetitionMockView: React.FC<CompetitionMockViewProps> = ({
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
-            </article>
-          )}
+              </motion.article>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Question Palette Sidebar */}

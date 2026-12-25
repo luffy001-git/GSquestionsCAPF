@@ -227,6 +227,12 @@ export const CompetitionMockGradePayloadSchema = z
   })
   .strict();
 
+export const ExamDayIntensityQuerySchema = z
+  .object({
+    intensity: z.enum(['tough', 'standard']).optional().default('tough'),
+  })
+  .strict();
+
 export const MistakesResolvePayloadSchema = z
   .object({
     attempts: z
